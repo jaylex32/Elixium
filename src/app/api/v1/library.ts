@@ -1,6 +1,7 @@
 import type {Express} from 'express';
 import {ApiError, parseService, requireString, route, sendData} from '../respond';
 import {applySettings, readRedactedSettings, type SettingsInvalidationHooks} from '../settings';
+import {classifyFailure} from '../../provider-readiness';
 import {getOrCreateToken, isAuthEnabled, isLoopback, readAllowedOrigins, rotateToken} from '../auth';
 
 export interface LibraryRouteDependencies {
@@ -161,7 +162,9 @@ export const registerLibraryRoutes = ({
         return sendData(res, {
           service,
           ok: false,
-          reason: 'auth_failed',
+          /* Told apart so the interface only asks for a new login when that is
+             what is wrong, not whenever the network is down. */
+          reason: classifyFailure(error) === 'auth' ? 'expired_credential' : 'auth_failed',
           message: String(error?.message ?? error),
         });
       }

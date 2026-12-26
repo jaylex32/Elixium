@@ -72,7 +72,7 @@ export function QualityProfile() {
           options={CUTOFF_OPTIONS}
         />
         <p className="text-[11px] leading-relaxed text-text-muted">
-          A release at or above this tier is considered done. Deezer tops out at FLAC 16-bit, so a 24-bit cutoff only
+          A release at or above this tier is considered done. Deezer does not say which releases are 24-bit until they are downloaded, so a 24-bit cutoff only
           affects Qobuz.
         </p>
       </div>

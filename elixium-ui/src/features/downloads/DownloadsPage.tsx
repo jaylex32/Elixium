@@ -19,6 +19,7 @@ import {Button} from '@/shared/components/ui/Button';
 import {Progress} from '@/shared/components/ui/Progress';
 import {useDownloadStore, type ActiveDownload} from '@/store/download-store';
 import {desktop} from '@/shared/lib/desktop';
+import type {DeliveredQuality} from '@shared/socket-events';
 import {Input} from '@/shared/components/ui/Input';
 import {UnmatchedReports} from './UnmatchedReport';
 import {useEffect, useState} from 'react';
@@ -82,10 +83,25 @@ const qualityBadge = (quality?: string, service?: string): string | null => {
   };
   if (service === 'qobuz' && qobuz[key]) return qobuz[key];
 
-  if (key === 'flac' || key === 'lossless') return 'FLAC · 1411k';
+  /* No figure until it has arrived: Deezer sends 24-bit where it has it and
+     does not say so beforehand. */
+  if (key === 'flac' || key === 'lossless') return 'FLAC';
   if (key === 'mp3_320' || key === '320' || key === '320kbps') return 'MP3 · 320k';
   if (key === 'mp3_128' || key === '128' || key === '128kbps') return 'MP3 · 128k';
   return null;
+};
+
+/**
+ * Said only when something came below what was asked for.
+ *
+ * Stepping down a tier is on purpose — a 320 beats nothing — but doing it
+ * without a word is how somebody ends up blaming their headphones.
+ */
+const shortfall = (delivered?: DeliveredQuality): string | null => {
+  if (!delivered || delivered.lower === 0) return null;
+  return delivered.lower === delivered.total
+    ? `Came as ${delivered.lowerLabel}, below what you asked for`
+    : `${delivered.lower} of ${delivered.total} tracks came as ${delivered.lowerLabel}`;
 };
 
 function DownloadCard({d, onClear}: {d: ActiveDownload; onClear: () => void}) {
@@ -156,14 +172,18 @@ function DownloadCard({d, onClear}: {d: ActiveDownload; onClear: () => void}) {
             </div>
           )}
 
-          {qualityBadge(d.quality, d.service) && (
+          {(d.delivered || qualityBadge(d.quality, d.service)) && (
             <span
-              className="mt-1.5 inline-flex items-center rounded-xs border border-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-text-muted"
-              title="The quality this download was started at"
+              className={cn(
+                'mt-1.5 inline-flex items-center rounded-xs border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide',
+                shortfall(d.delivered) ? 'border-warning text-warning' : 'border-border text-text-muted',
+              )}
+              title={d.delivered ? 'What was saved' : 'The quality this download was started at'}
             >
-              {qualityBadge(d.quality, d.service)}
+              {d.delivered?.label ?? qualityBadge(d.quality, d.service)}
             </span>
           )}
+          {shortfall(d.delivered) && <p className="mt-1.5 text-xs text-warning">{shortfall(d.delivered)}</p>}
 
           {d.status === 'error' && d.error && <p className="mt-1.5 text-xs text-danger">{d.error}</p>}
 
@@ -458,7 +478,11 @@ export function DownloadsPage() {
                       {h.artist ? `${h.artist} · ` : ''}
                       {/* "0 track" read as a successful download of nothing. */}
                       {failed ? (h.error ?? 'Failed') : `${h.count} track${h.count === 1 ? '' : 's'}`}
+                      {!failed && h.delivered && !shortfall(h.delivered) ? ` · ${h.delivered.label}` : ''}
                     </p>
+                    {!failed && shortfall(h.delivered) && (
+                      <p className="truncate text-xs text-warning">{shortfall(h.delivered)}</p>
+                    )}
                   </div>
                   {/* Where it landed, and a way straight to it. Finding a
                       finished download otherwise meant remembering the naming

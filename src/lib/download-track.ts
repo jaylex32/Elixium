@@ -2,6 +2,7 @@ import got from 'got';
 import {metadataOptionsFrom, DEFAULT_METADATA_OPTIONS, type MetadataOptions} from './metadata-options';
 import stream from 'stream';
 import {existsSync, mkdirSync, writeFileSync, createWriteStream, readFileSync, statSync, unlinkSync} from 'fs';
+import {isLowMp3, replaceWithBetter} from './better-copy';
 import {applyLyrics, type LyricsOptions} from './lyrics-embed';
 import {resolveCoverSize, deezerCoverUrl} from './cover-art';
 import {promisify} from 'util';
@@ -75,6 +76,15 @@ interface downloadTrackProps {
    * fresh process.
    */
   metadata?: MetadataOptions;
+  /**
+   * Let a 320 take the place of a 128 already on disk.
+   *
+   * Both are saved under the same .mp3 name, so a track that once stepped down
+   * to 128 was skipped as "already exists" ever after, and downloading it again
+   * could not mend it. Only the interface passes this; the command line keeps
+   * skipping whatever is there, as it always has.
+   */
+  replaceLower?: boolean;
 }
 
 const downloadedAlbumCovers = new Set<string>();
@@ -132,7 +142,11 @@ const downloadTrack = async ({
   abortSignal,
   onPartialFile,
   metadata,
+  replaceLower = false,
 }: downloadTrackProps): Promise<string | undefined> => {
+  /* Set while a worse copy is being replaced. Until the swap itself, that copy
+     is still what the user has, so any failure hands it back. */
+  let existingCopy: string | undefined;
   const richProgress = terminalProgress.isEnabled();
   const progressLabel = track.SNG_TITLE;
   const progressIndex = buildProgressIndex(track, totalTracks);
@@ -187,7 +201,9 @@ const downloadTrack = async ({
         qobuzDownloadCover: qobuzDownloadCover,
         minimumIntegerDigits: totalTracks >= 100 ? 3 : 2,
       }) + ext;
-    if (existsSync(savePath)) {
+    if (existsSync(savePath) && replaceLower && !simulate && quality === 3 && (await isLowMp3(savePath))) {
+      existingCopy = savePath;
+    } else if (existsSync(savePath)) {
       if (richProgress) {
         terminalProgress.complete(progressKey, 'SKIP');
       } else {
@@ -256,9 +272,17 @@ const downloadTrack = async ({
           totalTracks,
           trackNumber,
           fallbackTrack: false,
+          /* Carried on, as in the quality step below: a second attempt is still
+             the same download, and used to lose its cancel button, its tag
+             switches and the choice not to accept a lower quality. */
+          fallbackQuality,
           isFallback: true,
           message,
           progressKey,
+          abortSignal,
+          onPartialFile,
+          metadata,
+          replaceLower,
         });
       } else if (fallbackQuality && quality !== 1) {
         return await downloadTrack({
@@ -274,6 +298,10 @@ const downloadTrack = async ({
           isQualityFallback: true,
           message,
           progressKey,
+          abortSignal,
+          onPartialFile,
+          metadata,
+          replaceLower,
         });
       }
       if (richProgress) {
@@ -282,7 +310,7 @@ const downloadTrack = async ({
         logUpdate(signale.warn(`Skipped "${track.SNG_TITLE}", track not available.`));
         logUpdate.done();
       }
-      return;
+      return existingCopy;
     }
 
     const headers: {[key: string]: string} = {};
@@ -436,7 +464,8 @@ const downloadTrack = async ({
         mkdirSync(dir, {recursive: true});
       }
       // Save file to disk
-      writeFileSync(savePath, trackWithMetadata);
+      if (existingCopy) await replaceWithBetter(savePath, trackWithMetadata);
+      else writeFileSync(savePath, trackWithMetadata);
     }
 
     // Print sucess info
@@ -470,6 +499,7 @@ const downloadTrack = async ({
       logUpdate(signale.note(err.message));
       logUpdate.done();
     }
+    return existingCopy;
   }
 };
 

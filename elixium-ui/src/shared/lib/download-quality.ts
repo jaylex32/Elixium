@@ -26,7 +26,7 @@ export interface QualityChoice {
 export const qualityChoicesFor = (service: Service): QualityChoice[] => {
   if (service === 'deezer') {
     return [
-      {value: 'FLAC', label: 'FLAC', note: 'lossless, ~1411 kbps'},
+      {value: 'FLAC', label: 'FLAC', note: 'lossless, 24-bit where available'},
       {value: 'MP3_320', label: 'MP3 320', note: '320 kbps'},
       {value: 'MP3_128', label: 'MP3 128', note: '128 kbps'},
     ];

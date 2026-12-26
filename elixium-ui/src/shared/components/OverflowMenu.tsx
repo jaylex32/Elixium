@@ -4,6 +4,7 @@ import {MoreVertical, Disc3, User} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import {useNavigationStore} from '@/store/navigation-store';
 import {reachableArtists, type Relations} from '@/shared/lib/relations';
+import {useBackLayer} from '@/shared/hooks/useBackNavigation';
 import type {Service} from '@/types';
 
 /** Taller rows below the desktop breakpoint, where a finger picks them. */
@@ -16,6 +17,12 @@ export const MenuItem = ({className, ...props}: DropdownMenu.DropdownMenuItemPro
 );
 
 export const MenuSeparator = () => <DropdownMenu.Separator className="my-1 h-px bg-border" />;
+
+/** Mounted with an open menu, so a closed one — there is one per row — costs nothing. */
+export function MenuBackLayer({onClose}: {onClose: () => void}) {
+  useBackLayer(true, onClose);
+  return null;
+}
 
 interface OverflowMenuProps {
   /** Read out by a screen reader; the button itself is only three dots. */
@@ -42,6 +49,7 @@ export function OverflowMenu({label, className, iconSize = 15, children}: Overfl
 
   return (
     <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+      {open && <MenuBackLayer onClose={() => setOpen(false)} />}
       <DropdownMenu.Trigger
         aria-label={label}
         onPointerDown={(event) => {

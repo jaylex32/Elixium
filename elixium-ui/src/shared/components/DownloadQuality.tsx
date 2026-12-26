@@ -4,6 +4,7 @@ import {Check, Download, ChevronDown} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import {useSettingsStore} from '@/store/settings-store';
 import {useTouchUi} from '@/shared/hooks/useMediaQuery';
+import {MenuBackLayer} from '@/shared/components/OverflowMenu';
 import type {Service} from '@/types';
 import {qualityChoicesFor, defaultQualityFor} from '@/shared/lib/download-quality';
 
@@ -187,6 +188,7 @@ export function DownloadQualityContext({
       </div>
 
       <DropdownMenu.Root open={open} onOpenChange={setOpen}>
+        {open && <MenuBackLayer onClose={() => setOpen(false)} />}
         {/* Anchored to the pointer: a menu opened by right-click belongs where
             the pointer is, not where some trigger happens to sit. */}
         <DropdownMenu.Trigger asChild>

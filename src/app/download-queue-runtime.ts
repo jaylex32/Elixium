@@ -2,6 +2,7 @@ import {EOL} from 'os';
 import {existsSync, mkdirSync, writeFileSync} from 'fs';
 import path, {dirname, join, resolve, sep} from 'path';
 import {qobuzSaveLayout} from '../lib/util';
+import {describeDelivered} from './delivered-quality';
 
 interface DownloadQueueRuntimeDependencies {
   conf: any;
@@ -30,7 +31,7 @@ export const createDownloadQueueRuntime = ({
   qobuz,
   parseDeezerUrl,
   parseQobuzUrl,
-  deezerDownloadTrack,
+  deezerDownloadTrack: downloadFromDeezer,
   qobuzDownloadTrack,
   initDeezerForDownload,
   initQobuzForDownload,
@@ -46,6 +47,9 @@ export const createDownloadQueueRuntime = ({
   setDownloadProgress,
   clearActiveDownloads,
 }: DownloadQueueRuntimeDependencies) => {
+  /* One place for all five calls below: downloading again mends a 128. */
+  const deezerDownloadTrack = (options: any) => downloadFromDeezer({replaceLower: true, ...options});
+
   const commonDirectoryPath = (paths: string[]) => {
     const normalized = paths.filter(Boolean).map((entry) => path.resolve(String(entry)));
     if (!normalized.length) {
@@ -732,12 +736,14 @@ export const createDownloadQueueRuntime = ({
          */
         const ownFiles = itemFiles.get(String(item.id))?.savedFiles ?? [];
         if (socket) {
+          const delivered = await describeDelivered(ownFiles, service, quality);
           socket.emit('downloadProgress', {
             itemId: item.id,
             itemStatus: ownFiles.length > 0 ? 'completed' : 'error',
             itemProgress: ownFiles.length > 0 ? 100 : undefined,
             folder: ownFiles.length > 0 ? dirname(ownFiles[0]) : undefined,
             savedCount: ownFiles.length,
+            ...(delivered ? {delivered} : {}),
             ...(ownFiles.length === 0 ? {message: 'No tracks were saved'} : {}),
           });
         }

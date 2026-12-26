@@ -19,6 +19,9 @@ import {ErrorBoundary} from '@/shared/components/ErrorBoundary';
 import {PAGE_TITLES} from './nav-items';
 import {SelectionBar} from '@/shared/components/SelectionBar';
 import {DetailHost} from '@/shared/components/DetailHost';
+import {useBackLayer, useBackNavigation} from '@/shared/hooks/useBackNavigation';
+import {useSelectionStore} from '@/store/selection-store';
+import {LoginBanner} from './LoginBanner';
 
 /*
  * Home is imported eagerly — it is the landing page, and lazy-loading it would
@@ -69,6 +72,15 @@ export function AppShell() {
   // playing, which left no way to reach the queue from a cold start.
   const [queueOpen, setQueueOpen] = useState(false);
 
+  const selecting = useSelectionStore((s) => s.active);
+  const setSelecting = useSelectionStore((s) => s.setActive);
+
+  useBackNavigation();
+  useBackLayer(navOpen, () => setNavOpen(false));
+  useBackLayer(queueOpen, () => setQueueOpen(false));
+  useBackLayer(cmdOpen, () => setCmdOpen(false));
+  useBackLayer(selecting, () => setSelecting(false));
+
   // Leaving mobile with the drawer open would strand an invisible dialog that
   // still traps Escape and holds the body scroll lock.
   useEffect(() => {
@@ -103,6 +115,7 @@ export function AppShell() {
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Header onOpenPalette={openPalette} onOpenNav={() => setNavOpen(true)} onOpenQueue={() => setQueueOpen(true)} />
+        <LoginBanner />
 
         {/*
           The only scroll container in the app. `.pb-shell` reserves the exact

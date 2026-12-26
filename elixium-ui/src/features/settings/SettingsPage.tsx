@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react';
+import {useQueryClient} from '@tanstack/react-query';
 import {
   Save,
   Eye,
@@ -145,9 +146,20 @@ const metadataFor = (
   return {...DEFAULT_TAGS};
 };
 
-function Section({title, icon: Icon, children}: {title: string; icon: React.ElementType; children: React.ReactNode}) {
+function Section({
+  id,
+  title,
+  icon: Icon,
+  children,
+}: {
+  /** Lets something elsewhere in the app send people straight here. */
+  id?: string;
+  title: string;
+  icon: React.ElementType;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="rounded-2xl border border-border bg-card-bg overflow-hidden">
+    <div id={id} className="scroll-mt-4 rounded-2xl border border-border bg-card-bg overflow-hidden">
       <div className="flex items-center gap-2.5 px-5 py-4 border-b border-border bg-secondary-bg/50">
         <Icon size={16} className="text-accent" />
         <h3 className="font-semibold text-sm text-text-primary">{title}</h3>
@@ -399,6 +411,7 @@ export function SettingsPage() {
     );
   }, []);
 
+  const queryClient = useQueryClient();
   const handleSave = () => {
     const socket = getSocket();
     socket.emit('saveSettings', {
@@ -449,6 +462,8 @@ export function SettingsPage() {
     });
     socket.once('settingsSaved', () => {
       toast.success('Settings saved');
+      // A new ARL or token may be exactly what was just saved.
+      queryClient.invalidateQueries({queryKey: ['login']});
       markClean();
     });
     socket.once('settingsError', (err: {message: string}) => toast.error(err.message || 'Save failed'));
@@ -488,7 +503,7 @@ export function SettingsPage() {
         </div>
       </Section>
 
-      <Section title="Authentication" icon={Shield}>
+      <Section id="settings-authentication" title="Authentication" icon={Shield}>
         <ConnectionTest />
         <div className="h-px bg-border" />
         <Field label="Deezer ARL" description="From browser cookies (deezer.com)">

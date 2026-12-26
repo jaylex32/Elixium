@@ -7,6 +7,8 @@ import {getStreamUrl, probeStreamKind} from '@/shared/lib/api';
 import {usePlayerStore} from '@/store/player-store';
 import {useSettingsStore} from '@/store/settings-store';
 import {useIsMobile} from '@/shared/hooks/useMediaQuery';
+import {useBackLayer} from '@/shared/hooks/useBackNavigation';
+import {useQueryClient} from '@tanstack/react-query';
 import {useMediaSession, useNativeMediaHost} from '@/shared/hooks/useMediaSession';
 import {Progress} from '@/shared/components/ui/Progress';
 import {Button} from '@/shared/components/ui/Button';
@@ -52,6 +54,10 @@ export function PlayerBar({onOpenQueue}: {onOpenQueue: () => void}) {
   } = usePlayerStore();
   const {settings} = useSettingsStore();
   const {download} = useDownload();
+  const queryClient = useQueryClient();
+  useBackLayer(isFullscreen, () => {
+    if (usePlayerStore.getState().isFullscreen) toggleFullscreen();
+  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
   /** Consecutive tracks that would not play, so a dead queue stops rather than spins. */
   const failuresInARow = useRef(0);
@@ -178,6 +184,8 @@ export function PlayerBar({onOpenQueue}: {onOpenQueue: () => void}) {
       if (cancelled || kind !== 'preview') return;
       if (warnedPreviewFor.current === currentTrack.id) return;
       warnedPreviewFor.current = currentTrack.id;
+      // The usual reason is a login that lapsed since it was last checked.
+      queryClient.invalidateQueries({queryKey: ['login', currentTrack.service]});
       toast.warning('Preview only (30s)', {
         description: `${serviceLabel(currentTrack.service)} credentials unavailable — check Settings.`,
       });

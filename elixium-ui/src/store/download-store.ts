@@ -1,4 +1,4 @@
-import type {DownloadProgressPayload} from '@shared/socket-events';
+import type {DeliveredQuality, DownloadProgressPayload} from '@shared/socket-events';
 import {create} from 'zustand';
 import {persist} from 'zustand/middleware';
 
@@ -25,6 +25,8 @@ export interface ActiveDownload {
   service?: string;
   /** Where this item's files landed, sent with its own terminal event. */
   folder?: string;
+  /** What the files turned out to be, which is not always what was asked for. */
+  delivered?: DeliveredQuality;
 }
 
 export interface HistoryEntry {
@@ -46,6 +48,7 @@ export interface HistoryEntry {
   error?: string;
   /** Folder the files landed in, so a finished row can be opened. */
   folder?: string;
+  delivered?: DeliveredQuality;
 }
 
 /** The directory part of a saved path, without importing node's path module. */
@@ -193,6 +196,7 @@ export const useDownloadStore = create<DownloadState>()(
           total: data.total ?? existing?.total ?? 1,
           startedAt: existing?.startedAt ?? Date.now(),
           folder: data.folder ?? existing?.folder,
+          delivered: data.delivered ?? existing?.delivered,
         },
       };
 
@@ -212,9 +216,12 @@ export const useDownloadStore = create<DownloadState>()(
        * terminal event — the one that actually knows where its files went —
        * lands afterwards. Without this the wrong path stayed on the row.
        */
-      const correctFolder = !justSettled && data.folder
-        ? s.history.map((h) => (h.id === id ? {...h, folder: data.folder} : h))
-        : s.history;
+      const correctFolder =
+        !justSettled && data.folder
+          ? s.history.map((h) =>
+              h.id === id ? {...h, folder: data.folder, delivered: data.delivered ?? h.delivered} : h,
+            )
+          : s.history;
 
       const history = justSettled
         ? [
@@ -237,6 +244,7 @@ export const useDownloadStore = create<DownloadState>()(
                * them at all.
                */
               folder: updated[id].folder,
+              delivered: updated[id].delivered,
             },
             ...s.history.filter((h) => h.id !== id),
           ].slice(0, 100)
@@ -307,6 +315,7 @@ export const useDownloadStore = create<DownloadState>()(
         completedAt: Date.now(),
         status: settled,
         folder: updated[id].folder ?? batchFolder,
+        delivered: updated[id].delivered,
       }));
 
       /*

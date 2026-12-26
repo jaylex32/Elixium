@@ -1,4 +1,5 @@
 import {useState} from 'react';
+import {useQueryClient} from '@tanstack/react-query';
 import {CheckCircle2, AlertCircle, Loader2, PlugZap} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import {useVerifyService, type VerifyResult} from '@/shared/lib/api';
@@ -21,6 +22,7 @@ const SERVICES: {id: Service; label: string}[] = [
  */
 export function ConnectionTest() {
   const verify = useVerifyService();
+  const queryClient = useQueryClient();
   const [results, setResults] = useState<Partial<Record<Service, VerifyResult>>>({});
   const [testing, setTesting] = useState<Service | 'all' | null>(null);
 
@@ -29,6 +31,8 @@ export function ConnectionTest() {
     try {
       const result = await verify.mutateAsync(service);
       setResults((r) => ({...r, [service]: result}));
+      // The banner asks the same question; one answer serves both.
+      queryClient.setQueryData(['login', service], result);
     } catch (error) {
       setResults((r) => ({
         ...r,

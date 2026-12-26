@@ -1,5 +1,6 @@
 import PQueue from 'p-queue';
 import {beginJob, endJob, discardPartials} from './download-cancellation';
+import {describeDelivered} from './delivered-quality';
 import {metadataSettingsFrom, DEFAULT_METADATA_OPTIONS} from '../lib/metadata-options';
 import {EOL} from 'os';
 import {writeFileSync, mkdirSync} from 'fs';
@@ -299,6 +300,7 @@ export const createWebDownloads = ({
       // follows cannot say which of its files belonged to which item.
       folder: savedFiles.length > 0 ? dirname(savedFiles[0]) : undefined,
       savedCount: savedFiles.length,
+      delivered: await describeDelivered(savedFiles, 'qobuz', requestedQuality(data)),
     });
 
     socket.emit('downloadComplete', {
@@ -403,6 +405,7 @@ export const createWebDownloads = ({
                 : DEFAULT_METADATA_OPTIONS,
             abortSignal: stopper.signal,
             onPartialFile: (file: string) => job.partials.add(file),
+            replaceLower: true,
           });
 
           if (savedPath) {
@@ -494,6 +497,7 @@ export const createWebDownloads = ({
       // follows cannot say which of its files belonged to which item.
       folder: savedFiles.length > 0 ? dirname(savedFiles[0]) : undefined,
       savedCount: savedFiles.length,
+      delivered: await describeDelivered(savedFiles, 'deezer', requestedQuality(data)),
     });
 
     socket.emit('downloadComplete', {

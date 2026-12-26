@@ -425,6 +425,26 @@ export function useVerifyService() {
   });
 }
 
+/**
+ * Whether the login for a service still works.
+ *
+ * The same real check the Settings button runs, asked once per visit and again
+ * when something suggests the answer changed: a song falling back to its
+ * preview, or new credentials being saved. YouTube Music plays without one.
+ */
+export function useLoginCheck(service: Service) {
+  return useQuery<VerifyResult>({
+    queryKey: ['login', service],
+    queryFn: async () => {
+      const res = await http.post(`/v1/services/${service}/verify`);
+      return (res.data?.data ?? res.data) as VerifyResult;
+    },
+    enabled: service !== 'ytmusic',
+    staleTime: 1000 * 60 * 10,
+    retry: false,
+  });
+}
+
 // ── Charts ───────────────────────────────────────────────────────────────────
 export type ChartKind = 'tracks' | 'albums' | 'artists' | 'playlists';
 export interface ChartGenre {

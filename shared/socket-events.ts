@@ -74,6 +74,20 @@ export interface DownloadProgressPayload {
   folder?: string;
   /** Files this item actually saved, for the row's track count. */
   savedCount?: number;
+  /** What those files really are, sent with the terminal event. */
+  delivered?: DeliveredQuality;
+}
+
+/** The quality a finished download turned out to be, read from its files. */
+export interface DeliveredQuality {
+  /** What most of the files are, e.g. "FLAC · 24/88.2" or "MP3 · 320k". */
+  label: string;
+  /** Files that could be read. */
+  total: number;
+  /** How many of them came below the quality that was asked for. */
+  lower: number;
+  /** What those are. Present only when there are some. */
+  lowerLabel?: string;
 }
 
 /**
