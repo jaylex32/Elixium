@@ -172,6 +172,7 @@ module.exports = {
     'preload.js',
     'engine-log.js',
     'readiness.js',
+    'deezer-login.js',
     'package.json',
     'assets/icon.png',
     /*

@@ -1,6 +1,7 @@
 import {useEffect, useState} from 'react';
 import {useQueryClient} from '@tanstack/react-query';
 import {
+  LogIn,
   Save,
   Eye,
   EyeOff,
@@ -28,6 +29,7 @@ import {useSettingsStore, DEEZER_QUALITY_LABELS, QOBUZ_QUALITY_LABELS, type Sett
 import {useAppStore, THEMES} from '@/store/app-store';
 import {getSocket} from '@/shared/lib/socket';
 import {ConnectionTest} from './ConnectionTest';
+import {useDeezerLogin} from '@/shared/hooks/useDeezerLogin';
 import {desktop} from '@/shared/lib/desktop';
 import {http} from '@/shared/lib/api';
 import {ApiAccess} from './ApiAccess';
@@ -412,6 +414,7 @@ export function SettingsPage() {
   }, []);
 
   const queryClient = useQueryClient();
+  const deezerLogin = useDeezerLogin();
   const handleSave = () => {
     const socket = getSocket();
     socket.emit('saveSettings', {
@@ -506,7 +509,22 @@ export function SettingsPage() {
       <Section id="settings-authentication" title="Authentication" icon={Shield}>
         <ConnectionTest />
         <div className="h-px bg-border" />
-        <Field label="Deezer ARL" description="From browser cookies (deezer.com)">
+        {deezerLogin.available && (
+          <Field label="Deezer account" description="Opens Deezer's own login page. Elixium never sees your password.">
+            <Button variant="secondary" onClick={deezerLogin.login} disabled={deezerLogin.busy}>
+              <LogIn size={14} />
+              {deezerLogin.busy ? 'Waiting for Deezer…' : 'Log in to Deezer'}
+            </Button>
+          </Field>
+        )}
+        <Field
+          label="Deezer ARL"
+          description={
+            deezerLogin.available
+              ? 'Filled in for you when you log in above. You can also paste one.'
+              : 'From browser cookies (deezer.com)'
+          }
+        >
           <SecretInput
             value={settings.deezerArl}
             onChange={(v) => update({deezerArl: v})}

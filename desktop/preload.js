@@ -7,7 +7,7 @@ const {contextBridge, ipcRenderer} = require('electron');
  * The only bridge between the page and the desktop shell.
  *
  * Deliberately tiny. The window loads the same interface the web server does,
- * so anything exposed here is reachable by page code — three named calls with
+ * so anything exposed here is reachable by page code — a few named calls with
  * no arbitrary path or command surface is the whole point. contextIsolation
  * stays on; this object is the entire API.
  *
@@ -26,4 +26,7 @@ contextBridge.exposeInMainWorld('elixium', {
 
   /** Reveal a folder in Explorer/Finder/the Linux file manager. */
   openFolder: (target) => ipcRenderer.invoke('elixium:open-folder', target),
+
+  /** Deezer's own login page. Resolves to the ARL, or null if it was closed. */
+  deezerLogin: () => ipcRenderer.invoke('elixium:deezer-login'),
 });

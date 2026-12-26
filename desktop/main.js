@@ -24,6 +24,7 @@ const fs = require('fs');
 const http = require('http');
 const {engineLogTail} = require('./engine-log');
 const {waitForCoreReady, terminateChild} = require('./readiness');
+const {openDeezerLogin} = require('./deezer-login');
 
 /**
  * Where the server's config, downloads and state live.
@@ -271,6 +272,8 @@ const registerDesktopHandlers = () => {
     });
     return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0];
   });
+
+  ipcMain.handle('elixium:deezer-login', () => openDeezerLogin(mainWindow));
 
   ipcMain.handle('elixium:open-folder', async (_event, target) => {
     if (!target) return false;

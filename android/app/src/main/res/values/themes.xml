@@ -6,6 +6,13 @@
     <item name="android:navigationBarColor">@color/ground</item>
   </style>
 
+  <!-- Has a title bar, which names the site the login page belongs to. -->
+  <style name="Theme.Elixium.Login" parent="Theme.AppCompat.DayNight.DarkActionBar">
+    <item name="colorPrimary">@color/ground</item>
+    <item name="android:statusBarColor">@color/ground</item>
+    <item name="android:navigationBarColor">@color/ground</item>
+  </style>
+
   <!-- The default button is light grey, which reads as a foreign control in a
        dark interface. -->
   <style name="ElixiumButton" parent="Widget.AppCompat.Button">

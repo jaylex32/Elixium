@@ -47,19 +47,41 @@ final class FolderBridge {
           + "var id=String(next++);pending[id]=resolve;"
           + "try{ElixiumHost.pickFolder(id,current||'');}catch(e){resolve(null);}});},"
           + "openFolder:function(target){return Promise.resolve("
-          + "(function(){try{return ElixiumHost.openFolder(target||'');}catch(e){return false;}})());}"
+          + "(function(){try{return ElixiumHost.openFolder(target||'');}catch(e){return false;}})());},"
+          + "deezerLogin:function(){return new Promise(function(resolve){"
+          + "var id=String(next++);pending[id]=resolve;"
+          + "try{ElixiumHost.deezerLogin(id);}catch(e){resolve(null);}});}"
           + "};"
           + "})();";
 
   private final MainActivity activity;
   private final ActivityResultLauncher<Uri> picker;
+  private final ActivityResultLauncher<Intent> login;
 
   /** The request the open picker belongs to, so its answer reaches the right promise. */
   private String pendingId;
 
-  FolderBridge(MainActivity activity, ActivityResultLauncher<Uri> picker) {
+  private String pendingLogin;
+
+  FolderBridge(
+      MainActivity activity,
+      ActivityResultLauncher<Uri> picker,
+      ActivityResultLauncher<Intent> login) {
     this.activity = activity;
     this.picker = picker;
+    this.login = login;
+  }
+
+  @JavascriptInterface
+  public void deezerLogin(String id) {
+    pendingLogin = id;
+    activity.runOnUiThread(() -> login.launch(new Intent(activity, LoginActivity.class)));
+  }
+
+  /** Called by the activity once the login page closes, signed in or not. */
+  void deliverLogin(String arl) {
+    settle(pendingLogin, LoginActivity.isArl(arl) ? arl : null);
+    pendingLogin = null;
   }
 
   @JavascriptInterface

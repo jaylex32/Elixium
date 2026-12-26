@@ -12,6 +12,8 @@ export interface DesktopBridge {
   isDesktop: true;
   pickFolder: (currentPath?: string) => Promise<string | null>;
   openFolder: (target: string) => Promise<boolean>;
+  /** Absent from shells built before it existed. */
+  deezerLogin?: () => Promise<string | null>;
 }
 
 declare global {

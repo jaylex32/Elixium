@@ -3,13 +3,14 @@ import {KeyRound, X} from 'lucide-react';
 import {Button} from '@/shared/components/ui/Button';
 import {useAppStore} from '@/store/app-store';
 import {useLoginCheck} from '@/shared/lib/api';
+import {useDeezerLogin} from '@/shared/hooks/useDeezerLogin';
 import type {Service} from '@/types';
 
 /** What stops working, in terms of what somebody would notice. */
 const CONSEQUENCE: Partial<Record<Service, {name: string; effect: string}>> = {
   deezer: {
     name: 'Deezer',
-    effect: 'Songs play as 30-second previews and won’t download until you add a current ARL.',
+    effect: 'Songs play as 30-second previews and won’t download until you log in again.',
   },
   qobuz: {
     name: 'Qobuz',
@@ -38,10 +39,14 @@ export function LoginBanner() {
   const setPage = useAppStore((s) => s.setPage);
   const [dismissed, setDismissed] = useState<Service[]>([]);
   const {data} = useLoginCheck(service);
+  const deezerLogin = useDeezerLogin();
 
   const about = CONSEQUENCE[service];
   const refused = data?.ok === false && data.reason !== 'auth_failed';
   if (!about || !refused || dismissed.includes(service)) return null;
+
+  // Straight to Deezer where that is possible, otherwise to the field to fill in.
+  const canLogIn = service === 'deezer' && deezerLogin.available;
 
   const title =
     data.reason === 'missing_credential' ? `${about.name} isn’t signed in` : `Your ${about.name} login has expired`;
@@ -58,12 +63,17 @@ export function LoginBanner() {
       <Button
         size="sm"
         className="shrink-0"
+        disabled={deezerLogin.busy}
         onClick={() => {
+          if (canLogIn) {
+            deezerLogin.login();
+            return;
+          }
           if (page !== 'settings') setPage('settings');
           showAuthentication();
         }}
       >
-        Update
+        {canLogIn ? 'Log in' : 'Update'}
       </Button>
       <Button
         variant="ghost"

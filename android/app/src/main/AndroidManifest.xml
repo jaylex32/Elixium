@@ -45,6 +45,12 @@
       </intent-filter>
     </activity>
 
+    <activity
+        android:name=".LoginActivity"
+        android:configChanges="orientation|screenSize|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
+        android:theme="@style/Theme.Elixium.Login"
+        android:exported="false" />
+
     <service
         android:name=".EngineService"
         android:exported="false"

@@ -62,6 +62,7 @@ public class MainActivity extends AppCompatActivity {
 
   private FolderBridge folders;
   private ActivityResultLauncher<Uri> folderPicker;
+  private ActivityResultLauncher<Intent> deezerLogin;
   private ValueCallback<Uri[]> pendingFileChooser;
   private ActivityResultLauncher<Intent> fileChooser;
   private ActivityResultLauncher<String> notificationPermission;
@@ -161,6 +162,15 @@ public class MainActivity extends AppCompatActivity {
               if (folders != null) folders.deliver(tree);
             });
 
+    deezerLogin =
+        registerForActivityResult(
+            new ActivityResultContracts.StartActivityForResult(),
+            result -> {
+              Intent data = result.getData();
+              if (folders == null) return;
+              folders.deliverLogin(data == null ? null : data.getStringExtra(LoginActivity.EXTRA_ARL));
+            });
+
     notificationPermission =
         registerForActivityResult(
             new ActivityResultContracts.RequestPermission(),
@@ -224,7 +234,7 @@ public class MainActivity extends AppCompatActivity {
     CookieManager.getInstance().setAcceptCookie(true);
     CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
 
-    folders = new FolderBridge(this, folderPicker);
+    folders = new FolderBridge(this, folderPicker, deezerLogin);
     webView.addJavascriptInterface(folders, "ElixiumHost");
 
     /*
