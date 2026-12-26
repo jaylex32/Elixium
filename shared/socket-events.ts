@@ -249,6 +249,8 @@ export interface ClientToServerEvents {
   queueWatchedPlaylistTracks: (payload: Unspecified) => void;
   markWatchlistAlbumsProcessed: (payload: Unspecified) => void;
   markWatchlistTracksProcessed: (payload: Unspecified) => void;
+  /** YouTube Music watchlist items; the download queue only knows Deezer and Qobuz. */
+  downloadWatchlistYtMusic: (payload: Unspecified) => void;
   getReleaseTypes: (payload?: Unspecified) => void;
   saveReleaseTypes: (payload: Unspecified) => void;
   getMonitorSchedules: (payload?: Unspecified) => void;

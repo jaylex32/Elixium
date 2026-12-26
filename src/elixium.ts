@@ -52,6 +52,8 @@ import {registerMediaSocketHandlers} from './app/web-socket-media';
 import {registerOperationsSocketHandlers} from './app/web-socket-operations';
 import {createQobuzWatchlistService} from './app/qobuz-watchlist';
 import {registerWatchlistSocketHandlers} from './app/web-socket-watchlist';
+import {createYtMusicWatchlistDownloader} from './app/ytmusic-watchlist-downloads';
+import {fetchDeezerPlaylistPublic} from './app/watchlist-sources';
 import {getDefaultWebShell} from './app/web-shell';
 import type {CatalogService, CatalogType, SearchResult} from './app/interactive-types';
 import * as fs from 'fs';
@@ -575,6 +577,7 @@ const setupWebServer = () => {
       socket,
       io,
       watchlist: qobuzWatchlist,
+      downloadYtMusicItems: downloadYtMusicWatchlistItems,
     });
   });
 
@@ -883,6 +886,18 @@ const {startDownloadProcess} = createDownloadQueueRuntime({
   },
 });
 
+/*
+ * YouTube Music downloads for the watchlist. `io` is read when an event goes
+ * out, not now: it does not exist until the web server starts, and a scheduled
+ * scan with no server running simply has nobody to tell.
+ */
+const downloadYtMusicWatchlistItems = createYtMusicWatchlistDownloader({
+  ytmusic: ytmusicService,
+  emit: (event, payload) => {
+    if (io) io.emit(event, payload);
+  },
+});
+
 const qobuzWatchlist = createQobuzWatchlistService({
   conf,
   qobuz,
@@ -897,6 +912,34 @@ const qobuzWatchlist = createQobuzWatchlistService({
       if (page.length < 100) break;
     }
     return collected;
+  },
+  /* A YouTube Music artist's releases, exactly as its artist page lists them. */
+  fetchYtMusicArtistAlbums: (browseId: string) => ytmusicService.artistContent(browseId, 'albums'),
+  /*
+   * The same reader a Deezer playlist download uses, then the public API if
+   * the session is not there. A scan should not fail on a public playlist
+   * just because the ARL expired; the download that follows still needs it.
+   */
+  fetchDeezerPlaylist: async (playlistId: string) => {
+    try {
+      await providers.ensure('deezer-download');
+      const data: any = await parseInfo(`https://deezer.com/playlist/${playlistId}`);
+      return {info: data?.linkinfo ?? {}, tracks: Array.isArray(data?.tracks) ? data.tracks : []};
+    } catch {
+      return fetchDeezerPlaylistPublic(playlistId, (url) => makeHttpRequest(url));
+    }
+  },
+  fetchYtMusicPlaylist: (browseId: string) => ytmusicService.playlist(browseId),
+  /*
+   * A Spotify or Tidal playlist matched onto Deezer — the same conversion a
+   * download of that link uses. The Deezer login is attempted but not
+   * required: matching reads public data, and failing here over an expired ARL
+   * would hide the scan's results.
+   */
+  fetchConvertedToDeezer: async (url: string) => {
+    await providers.ensure('deezer-download').catch(() => undefined);
+    const data: any = await parseInfo(url);
+    return {info: data?.linkinfo ?? {}, tracks: Array.isArray(data?.tracks) ? data.tracks : []};
   },
   dispatchQueueItems: async (queueItems, options) => {
     if (!Array.isArray(queueItems) || !queueItems.length) return;
@@ -929,15 +972,29 @@ const qobuzWatchlist = createQobuzWatchlistService({
        * item now goes to the service it actually came from, with that service's
        * quality and download path.
        */
+      /*
+       * A playlist batch names the wrapper, not a destination — its
+       * `targetService` says where its tracks download. Older batches without
+       * one keep the previous rule.
+       */
+      const destinationOf = (item: any): string => {
+        const declared = String(item?.service || '').toLowerCase();
+        if (declared === 'ytmusic') return 'ytmusic';
+        const target = declared === 'user-playlist' ? String(item?.targetService || '').toLowerCase() : declared;
+        return target === 'deezer' ? 'deezer' : 'qobuz';
+      };
+
       const byService = new Map<string, any[]>();
       for (const item of queueItems) {
-        const service = String(item?.service || '').toLowerCase() === 'deezer' ? 'deezer' : 'qobuz';
+        const service = destinationOf(item);
         if (!byService.has(service)) byService.set(service, []);
         (byService.get(service) as any[]).push(item);
       }
 
       for (const [service, items] of byService) {
-        if (service === 'deezer') {
+        if (service === 'ytmusic') {
+          await downloadYtMusicWatchlistItems(items);
+        } else if (service === 'deezer') {
           await providers.ensure('deezer-download');
           const quality = normalizeQuality(((conf as any).get?.('quality.deezer') || 'flac') as string, 'deezer');
           await startDownloadProcess(

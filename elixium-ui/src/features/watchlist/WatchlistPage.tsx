@@ -11,12 +11,14 @@ import {useWatchlistStore, toWatchedPlaylist, type WatchlistTab} from '@/store/w
 import {useAppStore} from '@/store/app-store';
 import {useDownload} from '@/shared/hooks/useDownload';
 import {getSocket} from '@/shared/lib/socket';
+import {requestWatchPlaylist} from '@/shared/lib/watch-url';
 import {socketSend} from '@/shared/lib/socket-client';
 import {ScheduleEditor} from './ScheduleEditor';
 import {FavoriteGenres} from './FavoriteGenres';
 import {WatchPlaylistForm} from './WatchPlaylistForm';
 import {ReleaseTypeFilter} from './ReleaseTypeFilter';
 import {ListSkeleton} from '@/shared/components/States';
+import {serviceLabel} from '@/shared/lib/desktop';
 import {TrackByline} from '@/shared/components/RelationLinks';
 
 interface WatchlistState {
@@ -28,6 +30,10 @@ interface WatchlistState {
     image?: string;
     addedAt?: string;
     lastChecked?: string;
+    lastCheckedAt?: string | null;
+    service?: string;
+    status?: string;
+    lastError?: string;
     rules?: {autoQueueAlbums?: boolean; autoQueueTracks?: boolean; trackLimit?: number};
   }>;
   watchedPlaylists?: Array<Record<string, unknown>>;
@@ -69,6 +75,20 @@ interface WatchlistState {
   }>;
   schedule?: {enabled: boolean; days: number[]; hour: number};
 }
+
+/** Spotify and Tidal can only be playlist sources, so the shared label omits them. */
+const sourceLabel = (service?: string): string => {
+  if (service === 'spotify') return 'Spotify';
+  if (service === 'tidal') return 'Tidal';
+  return serviceLabel(service ?? 'qobuz');
+};
+
+/**
+ * The id a playlist page is read by. A YouTube Music playlist is stored by its
+ * list id; its browse page wants the `VL` in front.
+ */
+const browseIdOf = (p: {id: string; service?: string}): string =>
+  p.service === 'ytmusic' && !p.id.startsWith('VL') ? `VL${p.id}` : p.id;
 
 export function WatchlistPage() {
   const {
@@ -142,7 +162,10 @@ export function WatchlistPage() {
             // were never populated, so artist avatars were always blank.
             picture: a.image ?? a.picture_url ?? a.picture ?? '',
             addedAt: a.addedAt ?? new Date().toISOString(),
-            lastChecked: a.lastChecked,
+            lastChecked: a.lastCheckedAt ?? a.lastChecked,
+            service: a.service,
+            status: a.status,
+            lastError: a.lastError,
             rules: a.rules,
           })),
         );
@@ -253,7 +276,11 @@ export function WatchlistPage() {
       byPlaylist.set(t.playlistId, [...(byPlaylist.get(t.playlistId) ?? []), t.id]);
     }
     for (const [playlistId, trackIds] of byPlaylist) {
-      socket.emit('queueWatchedPlaylistTracks', {playlistId, trackIds, autoStart: true});
+      // The playlist's own service, from the watched list. A found track is
+      // stamped with where it downloads from, which for a Spotify playlist is
+      // Qobuz — that would not match the playlist it belongs to.
+      const owner = watchedPlaylists.find((p) => p.id === playlistId);
+      socket.emit('queueWatchedPlaylistTracks', {playlistId, trackIds, autoStart: true, service: owner?.service});
     }
 
     const total = albums.length + tracks.length;
@@ -275,7 +302,7 @@ export function WatchlistPage() {
         <div className="flex items-center gap-3">
           <Eye size={20} className="text-accent" />
           <div className="min-w-0">
-            <h2 className="font-semibold text-text-primary">Qobuz Watchlist</h2>
+            <h2 className="font-semibold text-text-primary">Watchlist</h2>
             <p className="text-xs text-text-muted">
               {slow ? 'Still waiting on the server…' : 'Loading your watched artists and playlists…'}
             </p>
@@ -303,7 +330,7 @@ export function WatchlistPage() {
         <div className="flex items-center gap-3">
           <Eye size={20} className="text-accent" />
           <div>
-            <h2 className="font-semibold text-text-primary">Qobuz Watchlist</h2>
+            <h2 className="font-semibold text-text-primary">Watchlist</h2>
             {lastScan && <p className="text-xs text-text-muted">Last scan: {new Date(lastScan).toLocaleString()}</p>}
           </div>
         </div>
@@ -418,7 +445,15 @@ export function WatchlistPage() {
                       <Eye size={24} className="text-text-muted" />
                     </div>
                   )}
-                  <p className="w-full truncate text-center text-sm font-medium text-text-primary">{artist.name}</p>
+                  <div className="-mt-1 w-full text-center">
+                    <p className="truncate text-sm font-medium text-text-primary">{artist.name}</p>
+                    <p className="truncate text-[11px] text-text-muted">{serviceLabel(artist.service ?? 'qobuz')}</p>
+                    {artist.status === 'error' && (
+                      <p className="mt-0.5 truncate text-[11px] text-warning" title={artist.lastError}>
+                        {artist.lastError || 'Last scan failed'}
+                      </p>
+                    )}
+                  </div>
 
                   <label className="flex cursor-pointer items-center gap-2 rounded-sm border border-border px-2.5 py-1.5 text-xs">
                     <Switch
@@ -426,6 +461,7 @@ export function WatchlistPage() {
                       onCheckedChange={(v) => {
                         socketSend('saveWatchedArtistRules', {
                           artistId: artist.id,
+                          service: artist.service,
                           rules: {
                             autoQueueAlbums: v,
                             autoQueueTracks: Boolean(artist.rules?.autoQueueTracks),
@@ -437,17 +473,51 @@ export function WatchlistPage() {
                     />
                     <span className={artist.rules?.autoQueueAlbums ? 'text-accent' : 'text-text-muted'}>Auto</span>
                   </label>
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="opacity-0 group-hover:opacity-100 transition-opacity text-danger"
-                    onClick={() => {
-                      getSocket().emit('removeWatchedArtist', {artistId: artist.id});
-                      setArtists(artists.filter((a) => a.id !== artist.id));
-                    }}
-                  >
-                    <Trash2 size={14} />
-                  </Button>
+                  {/*
+                    Always shown below the desktop breakpoint. These were
+                    revealed on hover only, and a phone has no hover — so on
+                    Android there was no way to stop watching anyone.
+                  */}
+                  <div className="flex items-center gap-1 transition-opacity lg:opacity-0 lg:group-hover:opacity-100 lg:focus-within:opacity-100">
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Check ${artist.name} for new releases`}
+                      title="Check for new releases"
+                      onClick={() => {
+                        socketSend('refreshWatchedArtist', {artistId: artist.id, service: artist.service});
+                        toast.info(`Checking ${artist.name}…`);
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-danger"
+                      aria-label={`Stop watching ${artist.name}`}
+                      title="Stop watching"
+                      onClick={() => {
+                        getSocket().emit('removeWatchedArtist', {artistId: artist.id, service: artist.service});
+                        setArtists(artists.filter((a) => !(a.id === artist.id && a.service === artist.service)));
+                        toast.success(`Stopped watching ${artist.name}`, {
+                          action: {
+                            label: 'Undo',
+                            onClick: () =>
+                              getSocket().emit('addWatchedArtist', {
+                                artistId: artist.id,
+                                id: artist.id,
+                                name: artist.name,
+                                image: artist.picture ?? '',
+                                service: artist.service,
+                              }),
+                          },
+                        });
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
+                  </div>
                 </div>
               ))}
             </div>
@@ -489,11 +559,22 @@ export function WatchlistPage() {
                     <p className="truncate text-sm font-medium text-text-primary">{p.name}</p>
                     <p className="truncate text-xs text-text-muted">
                       {p.owner ?? 'Playlist'}
-                      {p.service ? ` · ${p.service}` : ''}
+                      {` · ${sourceLabel(p.service)}`}
                       {p.trackCount ? ` · ${p.trackCount} tracks` : ''}
                     </p>
                     {p.status === 'error' ? (
-                      <p className="mt-0.5 truncate text-xs text-warning">Last scan failed — re-check above.</p>
+                      <p className="mt-0.5 truncate text-xs text-warning" title={p.lastError}>
+                        {p.lastError ? `Last scan failed: ${p.lastError}` : 'Last scan failed — check it again.'}
+                      </p>
+                    ) : p.status === 'checking' ? (
+                      <p className="mt-0.5 truncate text-xs text-text-muted">Checking for new tracks…</p>
+                    ) : !p.lastCheckedAt ? (
+                      /* Adding a playlist reads it but does not scan it, so
+                         "nothing new" here was a claim about a scan that had
+                         not happened. */
+                      <p className="mt-0.5 truncate text-xs text-text-muted">
+                        Not checked yet — use the refresh button or wait for the next scan.
+                      </p>
                     ) : newTracks.length === 0 ? (
                       <p className="mt-0.5 truncate text-xs text-text-muted">
                         Nothing new — every track has been collected before.
@@ -508,7 +589,11 @@ export function WatchlistPage() {
                       <Switch
                         checked={Boolean(p.rules?.autoQueueTracks)}
                         onCheckedChange={(v) => {
-                          socketSend('saveWatchedPlaylistRules', {playlistId: p.id, rules: {autoQueueTracks: v}});
+                          socketSend('saveWatchedPlaylistRules', {
+                            playlistId: p.id,
+                            service: p.service,
+                            rules: {autoQueueTracks: v},
+                          });
                           toast.success(v ? `Auto-download on for ${p.name}` : `Auto-download off for ${p.name}`);
                         }}
                       />
@@ -524,6 +609,7 @@ export function WatchlistPage() {
                             playlistId: p.id,
                             trackIds: newTracks.map((t) => t.id),
                             autoStart: true,
+                            service: p.service,
                           });
                           toast.info(`Queueing ${newTracks.length} new tracks…`, {description: p.name});
                           setPage('downloads');
@@ -543,9 +629,10 @@ export function WatchlistPage() {
                       <Button
                         size="sm"
                         variant="secondary"
+                        title={`Downloads through ${serviceLabel(service)}, converting if the playlist is from elsewhere`}
                         onClick={() => {
                           download({
-                            id: p.id,
+                            id: browseIdOf(p),
                             url: p.url,
                             type: 'playlist',
                             title: p.name,
@@ -553,7 +640,9 @@ export function WatchlistPage() {
                             cover: p.image,
                             service,
                           });
-                          toast.info('Downloading the full playlist…', {description: p.name});
+                          toast.info('Downloading the full playlist…', {
+                            description: `${p.name} · via ${serviceLabel(service)}`,
+                          });
                           setPage('downloads');
                         }}
                       >
@@ -561,6 +650,46 @@ export function WatchlistPage() {
                         Download all{p.trackCount ? ` ${p.trackCount}` : ''}
                       </Button>
                     )}
+
+                    {/*
+                      Removing a watched playlist was not possible anywhere in
+                      the interface. The server has handled it all along; no
+                      button ever sent it.
+                    */}
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={`Check ${p.name} for new tracks`}
+                      title="Check for new tracks"
+                      disabled={p.status === 'checking'}
+                      onClick={() => {
+                        socketSend('refreshWatchedPlaylist', {playlistId: p.id, service: p.service});
+                        toast.info(`Checking ${p.name}…`);
+                      }}
+                    >
+                      <RefreshCw size={14} className={p.status === 'checking' ? 'animate-spin' : undefined} />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      className="text-danger"
+                      aria-label={`Stop watching ${p.name}`}
+                      title="Stop watching"
+                      onClick={() => {
+                        getSocket().emit('removeWatchedPlaylist', {playlistId: p.id, service: p.service});
+                        setWatchedPlaylists(
+                          watchedPlaylists.filter((w) => !(w.id === p.id && w.service === p.service)),
+                        );
+                        setPlaylistWanted(playlistWanted.filter((t) => t.playlistId !== p.id));
+                        toast.success(`Stopped watching ${p.name}`, {
+                          action: p.url
+                            ? {label: 'Undo', onClick: () => requestWatchPlaylist(p.url)}
+                            : undefined,
+                        });
+                      }}
+                    >
+                      <Trash2 size={14} />
+                    </Button>
                   </div>
                 </div>
               );

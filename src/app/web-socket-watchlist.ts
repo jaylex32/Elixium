@@ -5,9 +5,25 @@ interface WebSocketWatchlistDependencies {
   socket: Socket;
   io: any;
   watchlist: QobuzWatchlistService;
+  /**
+   * Download watchlist items that belong to YouTube Music.
+   *
+   * The download queue only knows Deezer and Qobuz, so these have nowhere to
+   * go through `startDownload`; the server runs them with the same YouTube
+   * Music downloader a pasted link uses.
+   */
+  downloadYtMusicItems?: (items: any[]) => Promise<void>;
 }
 
-export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSocketWatchlistDependencies) => {
+/** The service a client named, if any. Absent means the old id-only match. */
+const serviceOf = (value: unknown): string | undefined => (value ? String(value) : undefined);
+
+export const registerWatchlistSocketHandlers = ({
+  socket,
+  io,
+  watchlist,
+  downloadYtMusicItems,
+}: WebSocketWatchlistDependencies) => {
   const broadcastState = (state?: any) => {
     io.emit('watchlistState', state || watchlist.getState());
   };
@@ -47,36 +63,38 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
     }
   });
 
-  socket.on('removeWatchedArtist', async ({artistId}) => {
+  socket.on('removeWatchedArtist', async ({artistId, service}) => {
     try {
-      const state = watchlist.removeWatchedArtist(String(artistId));
+      const state = watchlist.removeWatchedArtist(String(artistId), serviceOf(service));
       broadcastState(state);
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to remove watched artist'});
     }
   });
 
-  socket.on('addWatchedPlaylist', async ({url}) => {
+  socket.on('addWatchedPlaylist', async ({url, service}) => {
     try {
-      const state = await watchlist.addWatchedPlaylist(String(url || ''));
+      // `service` is the one the person is using: a Spotify or Tidal playlist
+      // converts into it rather than always into Qobuz.
+      const state = await watchlist.addWatchedPlaylist(String(url || ''), serviceOf(service));
       broadcastState(state);
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to add watched playlist'});
     }
   });
 
-  socket.on('removeWatchedPlaylist', async ({playlistId}) => {
+  socket.on('removeWatchedPlaylist', async ({playlistId, service}) => {
     try {
-      const state = watchlist.removeWatchedPlaylist(String(playlistId));
+      const state = watchlist.removeWatchedPlaylist(String(playlistId), serviceOf(service));
       broadcastState(state);
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to remove watched playlist'});
     }
   });
 
-  socket.on('refreshWatchedArtist', async ({artistId}) => {
+  socket.on('refreshWatchedArtist', async ({artistId, service}) => {
     try {
-      const result = await watchlist.refreshWatchedArtist(String(artistId));
+      const result = await watchlist.refreshWatchedArtist(String(artistId), {service: serviceOf(service)});
       broadcastState(result.state);
       if (result.queueItems?.length) {
         socket.emit('watchlistQueueItems', {
@@ -104,9 +122,9 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
     }
   });
 
-  socket.on('refreshWatchedPlaylist', async ({playlistId}) => {
+  socket.on('refreshWatchedPlaylist', async ({playlistId, service}) => {
     try {
-      const result = await watchlist.refreshWatchedPlaylist(String(playlistId));
+      const result = await watchlist.refreshWatchedPlaylist(String(playlistId), {service: serviceOf(service)});
       broadcastState(result.state);
       if (result.queueItems?.length) {
         io.emit('watchlistQueueItems', {
@@ -173,18 +191,18 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
     }
   });
 
-  socket.on('saveWatchedArtistRules', async ({artistId, rules}) => {
+  socket.on('saveWatchedArtistRules', async ({artistId, rules, service}) => {
     try {
-      const state = watchlist.updateWatchedArtistRules(String(artistId), rules || {});
+      const state = watchlist.updateWatchedArtistRules(String(artistId), rules || {}, serviceOf(service));
       broadcastState(state);
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to save artist rules'});
     }
   });
 
-  socket.on('saveWatchedPlaylistRules', async ({playlistId, rules}) => {
+  socket.on('saveWatchedPlaylistRules', async ({playlistId, rules, service}) => {
     try {
-      const state = watchlist.updateWatchedPlaylistRules(String(playlistId), rules || {});
+      const state = watchlist.updateWatchedPlaylistRules(String(playlistId), rules || {}, serviceOf(service));
       broadcastState(state);
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to save playlist rules'});
@@ -203,11 +221,12 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
     }
   });
 
-  socket.on('queueWatchedPlaylistTracks', async ({playlistId, trackIds, autoStart = false}) => {
+  socket.on('queueWatchedPlaylistTracks', async ({playlistId, trackIds, autoStart = false, service}) => {
     try {
       const result = await watchlist.queueWatchedPlaylistTracks(
         String(playlistId || ''),
         Array.isArray(trackIds) ? trackIds.map(String) : [],
+        {service: serviceOf(service)},
       );
       broadcastState(result.state);
       io.emit('watchlistQueueItems', {
@@ -216,6 +235,21 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
       });
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to queue playlist tracks'});
+    }
+  });
+
+  /* The interface's half of a YouTube Music watchlist download. */
+  socket.on('downloadWatchlistYtMusic', async ({queue}) => {
+    const items = Array.isArray(queue) ? queue : [];
+    if (!items.length) return;
+    if (!downloadYtMusicItems) {
+      socket.emit('watchlistError', {message: 'YouTube Music downloads are not available on this server.'});
+      return;
+    }
+    try {
+      await downloadYtMusicItems(items);
+    } catch (error: any) {
+      socket.emit('watchlistError', {message: error.message || 'Unable to download from YouTube Music'});
     }
   });
 
@@ -302,16 +336,30 @@ export const registerWatchlistSocketHandlers = ({socket, io, watchlist}: WebSock
   });
 
   const runMonitor = async (kind?: string) => {
+    /*
+     * One kind when asked for one; both otherwise. "Scan now" asks for neither,
+     * and was treated as artists only — so watched playlists were never read by
+     * it, and stayed "not checked" however often it was pressed.
+     */
+    const kinds: Array<'artists' | 'playlists'> =
+      kind === 'artists' || kind === 'playlists' ? [kind] : ['artists', 'playlists'];
     // Scan lifecycle is broadcast so any connected client can show progress,
     // not just the one that started it. Without a terminal event a client that
     // flips into a "scanning" state has nothing to turn it off again.
-    io.emit('watchlistScanStarted', {kind: kind === 'playlists' ? 'playlists' : 'artists'});
+    io.emit('watchlistScanStarted', {kind: kinds.length === 1 ? kinds[0] : 'all'});
     try {
-      const result = await watchlist.runMonitorNow(kind === 'playlists' ? 'playlists' : 'artists');
+      let result: any = null;
+      const problems: string[] = [];
+      for (const each of kinds) {
+        result = await watchlist.runMonitorNow(each);
+        if (result?.dispatchError) problems.push(result.dispatchError);
+      }
       socket.emit('monitorSchedules', watchlist.getMonitorSchedules());
       io.emit('monitorHistory', {items: watchlist.getMonitorHistory()});
       broadcastState(result.state);
       io.emit('watchlistScanComplete', {time: new Date().toISOString(), kind});
+      // The scan itself worked; only starting the downloads did not.
+      if (problems.length) socket.emit('watchlistError', {message: problems.join(' · ')});
     } catch (error: any) {
       socket.emit('watchlistError', {message: error.message || 'Unable to run monitor'});
       // Emit the terminal event on failure too, or the UI stays stuck spinning.

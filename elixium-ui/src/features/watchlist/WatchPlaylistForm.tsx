@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {Plus, ListMusic} from 'lucide-react';
 import {toast} from 'sonner';
 import {getSocket} from '@/shared/lib/socket';
+import {requestWatchPlaylist} from '@/shared/lib/watch-url';
 import {Button} from '@/shared/components/ui/Button';
 import {Input} from '@/shared/components/ui/Input';
 
@@ -9,7 +10,7 @@ import {Input} from '@/shared/components/ui/Input';
  * Start watching a playlist by its share link.
  *
  * The server has handled `addWatchedPlaylist` all along, and it resolves
- * Deezer, Qobuz, Spotify and Tidal playlist URLs — but nothing in the
+ * Deezer, Qobuz, YouTube Music, Spotify and Tidal playlist URLs — but nothing in the
  * interface ever emitted the event, so watched playlists could only appear if
  * something else had put them there. The empty state even told people to "add
  * one from the Watchlist", which is where they already were.
@@ -28,10 +29,13 @@ export function WatchPlaylistForm() {
   useEffect(() => {
     const socket = getSocket();
 
-    const onError = (data: {message?: string}) => {
-      setSubmitting(false);
-      toast.error(data?.message ?? 'Could not add that playlist');
-    };
+    /*
+     * Only clears the pending state. The message itself is shown app-wide by
+     * useSocket: every watchlist error used to be reported here as if adding a
+     * playlist had failed, including a scan's download failing over an expired
+     * login while the playlist had been added perfectly well.
+     */
+    const onError = () => setSubmitting(false);
     const onState = () => setSubmitting(false);
 
     socket.on('watchlistError', onError);
@@ -46,7 +50,7 @@ export function WatchPlaylistForm() {
     const trimmed = url.trim();
     if (!trimmed) return;
     setSubmitting(true);
-    getSocket().emit('addWatchedPlaylist', {url: trimmed});
+    requestWatchPlaylist(trimmed);
     toast.info('Adding playlist…', {description: 'Reading its tracks now.'});
     setUrl('');
   };
@@ -65,7 +69,7 @@ export function WatchPlaylistForm() {
           onKeyDown={(e) => {
             if (e.key === 'Enter') submit();
           }}
-          placeholder="Paste a Deezer, Qobuz, Spotify or Tidal playlist link…"
+          placeholder="Paste a Deezer, Qobuz, YouTube Music, Spotify or Tidal playlist link…"
           aria-label="Playlist URL"
           className="h-10 flex-1"
         />
@@ -76,7 +80,8 @@ export function WatchPlaylistForm() {
       </div>
 
       <p className="mt-2 text-xs text-text-muted">
-        New tracks added to the playlist are collected on each scan, ready to download.
+        New tracks added to the playlist are collected on each scan, ready to download. Spotify and Tidal playlists
+        download through Qobuz; the others download from their own service.
       </p>
     </div>
   );

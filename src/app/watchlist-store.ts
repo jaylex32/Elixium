@@ -2,6 +2,14 @@ import {existsSync, mkdirSync, readFileSync, writeFileSync} from 'fs';
 import path from 'path';
 import {WATCHLIST_DATA_FILE} from './brand';
 
+/**
+ * A catalogue the watchlist can follow on its own terms.
+ *
+ * Spotify and Tidal are not here on purpose: their playlists are converted
+ * into Qobuz tracks before anything downloads, so what they produce is Qobuz.
+ */
+export type WatchService = 'qobuz' | 'deezer' | 'ytmusic';
+
 export interface WatchedArtistRecord {
   id: string;
   name: string;
@@ -11,7 +19,7 @@ export interface WatchedArtistRecord {
    * Was fixed at 'qobuz', which is why watching a Deezer artist stored it as a
    * Qobuz one and every later lookup searched the wrong service.
    */
-  service: 'qobuz' | 'deezer';
+  service: WatchService;
   image: string;
   lastCheckedAt: string | null;
   status: 'idle' | 'checking' | 'ready' | 'error';
@@ -28,7 +36,13 @@ export interface WatchedPlaylistRecord {
   url: string;
   title: string;
   owner: string;
-  service: 'qobuz' | 'spotify' | 'deezer' | 'tidal';
+  service: 'qobuz' | 'spotify' | 'deezer' | 'tidal' | 'ytmusic';
+  /**
+   * For a Spotify or Tidal playlist, the service its tracks are converted into
+   * and downloaded from. Absent on entries saved before it existed, which keep
+   * converting to Qobuz as they always did.
+   */
+  target?: 'deezer' | 'qobuz';
   image: string;
   lastCheckedAt: string | null;
   status: 'idle' | 'checking' | 'ready' | 'error' | 'coming-soon';
@@ -52,7 +66,7 @@ export interface ProcessedAlbumRecord {
   title: string;
   year: number | null;
   image: string;
-  service: 'qobuz' | 'deezer';
+  service: WatchService;
   normalizedKey: string;
   reason: 'queued' | 'duplicate' | 'dismissed' | 'downloaded';
   duplicateSource?: string;
@@ -66,7 +80,7 @@ export interface ProcessedTrackRecord {
   title: string;
   album?: string;
   image?: string;
-  service: 'qobuz' | 'deezer';
+  service: WatchService;
   normalizedKey: string;
   reason: 'queued' | 'duplicate' | 'dismissed' | 'downloaded';
   duplicateSource?: string;
@@ -80,7 +94,7 @@ export interface WatchlistCandidateRecord {
   title: string;
   year: number | null;
   image: string;
-  service: 'qobuz' | 'deezer';
+  service: WatchService;
   normalizedKey: string;
   reason: 'new' | 'duplicate' | 'already-processed' | 'needs-review' | 'filtered-type';
   releaseType?: ReleaseType;
@@ -97,7 +111,7 @@ export interface PlaylistCandidateRecord {
   title: string;
   album?: string;
   image?: string;
-  service: 'qobuz' | 'deezer';
+  service: WatchService;
   normalizedKey: string;
   reason: 'new' | 'duplicate' | 'already-processed' | 'needs-review' | 'filtered-type';
   releaseType?: ReleaseType;

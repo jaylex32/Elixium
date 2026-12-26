@@ -9,7 +9,7 @@ import {ExplicitBadge} from '@/shared/components/ExplicitBadge';
 import {SelectCheckbox} from '@/shared/components/SelectCheckbox';
 import {useSelectionStore} from '@/store/selection-store';
 import {useAppStore} from '@/store/app-store';
-import {getSocket} from '@/shared/lib/socket';
+import {requestWatchPlaylist, watchPlaylistUrl} from '@/shared/lib/watch-url';
 import {toast} from 'sonner';
 import {usePlayerStore, makeTrack} from '@/store/player-store';
 import {usePlayItem} from '@/shared/hooks/usePlayItem';
@@ -210,11 +210,8 @@ export function SearchPage() {
    * showing, the canonical URL follows from its id and service.
    */
   const watchPlaylist = (id: string, title: string) => {
-    const url =
-      service === 'deezer'
-        ? `https://www.deezer.com/playlist/${id}`
-        : `https://play.qobuz.com/playlist/${id}`;
-    getSocket().emit('addWatchedPlaylist', {url});
+    const url = watchPlaylistUrl(id, service);
+    requestWatchPlaylist(url);
     toast.success(`Watching ${title}`, {description: 'New tracks will appear in your watchlist.'});
   };
   const setTrack = usePlayerStore((s) => s.setTrack);

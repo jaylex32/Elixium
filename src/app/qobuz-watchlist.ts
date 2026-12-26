@@ -25,6 +25,7 @@ import type {
   WatchedArtistRecord,
   WatchedPlaylistRecord,
   DiscographyReleaseRecord,
+  WatchService,
 } from './watchlist-store';
 import {WatchlistStore, type ReleaseType, DEFAULT_RELEASE_TYPES, ALL_RELEASE_TYPES} from './watchlist-store';
 
@@ -40,6 +41,22 @@ interface QobuzWatchlistDependencies {
    * catalogue — it silently found nothing forever.
    */
   fetchDeezerArtistAlbums?: (artistId: string) => Promise<any[]>;
+  /**
+   * A YouTube Music artist's releases, as the artist page lists them.
+   *
+   * Without this a YouTube Music artist was stored as a Qobuz one — the only
+   * two services this module knew — and its browse id was looked up in the
+   * Qobuz catalogue, which never has anything under it.
+   */
+  fetchYtMusicArtistAlbums?: (browseId: string) => Promise<any[]>;
+  /** A Deezer playlist's tracks, in Deezer's own shape. */
+  fetchDeezerPlaylist?: (playlistId: string) => Promise<{info: any; tracks: any[]}>;
+  /** A YouTube Music playlist, read from its browse page. */
+  fetchYtMusicPlaylist?: (
+    browseId: string,
+  ) => Promise<{title?: string; artist?: string; cover?: string; tracks: any[]} | null>;
+  /** A Spotify or Tidal playlist matched onto Deezer, the same conversion a download uses. */
+  fetchConvertedToDeezer?: (url: string) => Promise<{info: any; tracks: any[]}>;
   dispatchQueueItems?: (queueItems: any[], options?: {autoStart?: boolean; source?: string}) => Promise<void> | void;
   broadcastState?: (state: any) => void;
 }
@@ -487,6 +504,10 @@ export const createQobuzWatchlistService = ({
   qobuz,
   ensureQobuzSearchReady,
   fetchDeezerArtistAlbums,
+  fetchYtMusicArtistAlbums,
+  fetchDeezerPlaylist,
+  fetchYtMusicPlaylist,
+  fetchConvertedToDeezer,
   dispatchQueueItems,
   broadcastState,
 }: QobuzWatchlistDependencies) => {
@@ -497,6 +518,25 @@ export const createQobuzWatchlistService = ({
 
   const getQobuzPath = () => {
     const configured = conf?.get?.('paths.qobuz') || './Music/Qobuz';
+    return path.resolve(process.cwd(), configured);
+  };
+
+  /**
+   * Where a service saves its downloads, which is where to look for what the
+   * library already holds.
+   *
+   * This always read the Qobuz folder. A watched Deezer artist's releases land
+   * in the Deezer folder, so none of them was ever recognised as downloaded
+   * and every scan offered the whole discography again as new.
+   */
+  const SERVICE_DEFAULT_PATHS: Record<WatchService, string> = {
+    qobuz: './Music/Qobuz',
+    deezer: './Music/Deezer',
+    ytmusic: './Music/YouTube Music',
+  };
+  const getServicePath = (service: WatchService) => {
+    if (service === 'qobuz') return getQobuzPath();
+    const configured = conf?.get?.(`paths.${service}`) || SERVICE_DEFAULT_PATHS[service];
     return path.resolve(process.cwd(), configured);
   };
 
@@ -522,8 +562,58 @@ export const createQobuzWatchlistService = ({
   /** The id the interface sent, under either name. */
   const artistKeyOf = (artist: WatchedArtistInput): string => String(artist.artistId ?? artist.id ?? '').trim();
 
-  const normaliseService = (service?: string): WatchedArtistRecord['service'] =>
-    String(service || '').toLowerCase() === 'deezer' ? 'deezer' : 'qobuz';
+  /*
+   * Anything else still means Qobuz, as before: Spotify and Tidal playlists
+   * are converted into Qobuz tracks, so that is genuinely where they download.
+   * YouTube Music is the one service that used to be folded in by mistake.
+   */
+  const normaliseService = (service?: string): WatchService => {
+    const value = String(service || '').toLowerCase();
+    if (value === 'deezer') return 'deezer';
+    if (value === 'ytmusic') return 'ytmusic';
+    return 'qobuz';
+  };
+
+  /**
+   * Whether a stored entry is the one an id (and, when given, a service)
+   * names.
+   *
+   * The catalogues number their artists and playlists independently, so the
+   * same id can mean two different things. Matching on id alone let removing
+   * or refreshing one quietly act on the other. An absent service keeps the
+   * old id-only match, so older clients still work.
+   */
+  const isArtist = (entry: {id: string; service?: string}, id: string, service?: string) =>
+    String(entry.id) === String(id) && (!service || normaliseService(entry.service) === normaliseService(service));
+  const isPlaylist = (entry: {id: string; service?: string}, id: string, service?: string) =>
+    String(entry.id) === String(id) && (!service || String(entry.service) === String(service));
+
+  /**
+   * The service a watched playlist's tracks download from.
+   *
+   * Its own service, except for Spotify and Tidal, which are converted — into
+   * whichever service was chosen when it was watched. That was always Qobuz,
+   * so following a Spotify playlist while using Deezer, with Qobuz switched off
+   * entirely, still signed in to Qobuz and failed with Qobuz's error. Entries
+   * saved before the choice existed have no target and keep converting to
+   * Qobuz, as they always did.
+   */
+  const downloadServiceOf = (playlist: {service?: string; target?: string}): WatchService => {
+    const source = String(playlist?.service || '');
+    if (source === 'deezer' || source === 'ytmusic' || source === 'qobuz') return source;
+    return playlist?.target === 'deezer' ? 'deezer' : 'qobuz';
+  };
+
+  const qobuzEnabled = () => conf?.get?.('services.qobuz') !== false;
+
+  /** The service a Spotify or Tidal playlist converts into, given the one in use. */
+  const conversionTargetFor = (preferred?: string): 'deezer' | 'qobuz' => {
+    if (preferred === 'deezer') return 'deezer';
+    if (preferred === 'qobuz' && qobuzEnabled()) return 'qobuz';
+    // From YouTube Music, or an older client that says nothing: Qobuz as before,
+    // unless it has been switched off.
+    return qobuzEnabled() ? 'qobuz' : 'deezer';
+  };
 
   const toWatchedArtist = (artist: WatchedArtistInput): WatchedArtistRecord => ({
     id: artistKeyOf(artist),
@@ -870,10 +960,46 @@ export const createQobuzWatchlistService = ({
     });
   };
 
+  /**
+   * YouTube Music releases, translated the same way.
+   *
+   * The artist page lists each release with a subtitle such as "Single • 2020"
+   * or "EP • 2021". The kind is passed on as the version so the release type
+   * filter treats a YouTube Music single exactly like a Qobuz one; the page
+   * gives no track count, so without it everything would look like an album.
+   */
+  const fetchYtMusicAlbumsFor = async (artist: WatchedArtistRecord) => {
+    if (!fetchYtMusicArtistAlbums) return [];
+    const releases = await fetchYtMusicArtistAlbums(String(artist.id));
+
+    return releases
+      .filter((release: any) => release && release.id && (release.type ?? 'album') === 'album')
+      .map((release: any) => {
+        const raw = release.rawData ?? {};
+        const label = [raw.subtitle, ...(Array.isArray(raw.segments) ? raw.segments : [])].join(' ');
+        const kind = /\b(single|ep)\b/i.exec(label)?.[1] ?? '';
+        const cover = String(raw.cover || release.cover || '');
+        return {
+          id: String(release.id),
+          title: String(release.title || 'Unknown Album'),
+          artist: {id: String(artist.id), name: artist.name},
+          release_date_original: release.year ? `${release.year}-01-01` : null,
+          tracks_count: Number(release.trackCount) || 0,
+          duration: 0,
+          // YouTube Music is lossy; this keeps the quality rules comparing
+          // against a number rather than undefined.
+          maximum_bit_depth: 16,
+          image: {large: cover, small: cover, thumbnail: cover},
+          version: kind,
+        };
+      });
+  };
+
   const fetchAllArtistAlbums = async (artist: WatchedArtistRecord) => {
-    // Deezer artists take the adapter above; Qobuz keeps its paged path below,
-    // untouched.
+    // Deezer and YouTube Music artists take the adapters above; Qobuz keeps its
+    // paged path below, untouched.
     if (artist.service === 'deezer') return fetchDeezerAlbumsFor(artist);
+    if (artist.service === 'ytmusic') return fetchYtMusicAlbumsFor(artist);
 
     const albumById = new Map<string, any>();
     let offset = 0;
@@ -970,10 +1096,76 @@ export const createQobuzWatchlistService = ({
     }
   };
 
+  /*
+   * Playlist tracks, translated into the shape the rest of this module reads.
+   *
+   * classifyPlaylistTracks and the queue builder were written against Qobuz's
+   * payload — `performer.name`, `album.title`, `album.image` — so each other
+   * service is mapped once here rather than branched on everywhere downstream.
+   * The id stays the service's own track id: that is what its downloader asks
+   * for.
+   */
+  const deezerCover = (hash: unknown, kind: 'cover' | 'playlist' = 'cover') =>
+    hash ? `https://e-cdns-images.dzcdn.net/images/${kind}/${hash}/500x500-000000-80-0-0.jpg` : '';
+
+  const fromDeezerTrack = (track: any) => {
+    // The gateway sends a picture hash; the public API sends finished URLs.
+    const cover =
+      deezerCover(track?.ALB_PICTURE) ||
+      String(track?.album?.cover_xl || track?.album?.cover_big || track?.album?.cover_medium || '');
+    return {
+      id: String(track?.SNG_ID ?? track?.id ?? ''),
+      title: String(track?.SNG_TITLE ?? track?.title ?? 'Unknown Track') + (track?.VERSION ? ` ${track.VERSION}` : ''),
+      artist: {name: String(track?.ART_NAME ?? track?.artist?.name ?? 'Unknown Artist')},
+      album: {
+        title: String(track?.ALB_TITLE ?? track?.album?.title ?? ''),
+        image: {large: cover, small: cover, thumbnail: cover},
+      },
+      duration: Number(track?.DURATION ?? track?.duration ?? 0),
+    };
+  };
+
+  const fromYtMusicTrack = (track: any) => {
+    const raw = track?.rawData ?? {};
+    const cover = String(raw.cover || '');
+    return {
+      id: String(raw.videoId || track?.id || ''),
+      title: String(track?.title || 'Unknown Track'),
+      artist: {name: String(track?.artist || 'Unknown Artist')},
+      album: {title: String(track?.album || ''), image: {large: cover, small: cover, thumbnail: cover}},
+      duration: Number(raw.durationSeconds) || 0,
+      // What the YouTube Music downloader needs to fetch and tag this row.
+      videoId: String(raw.videoId || track?.id || ''),
+      cover,
+      musicVideoType: raw.musicVideoType ? String(raw.musicVideoType) : undefined,
+    };
+  };
+
+  /**
+   * The playlist a YouTube or YouTube Music link points at, or null.
+   *
+   * Read here rather than by the shared URL parser, which knows the four
+   * catalogue services and rejects these links outright. Stored without the
+   * browse page's `VL` prefix, which is put back when the page is read.
+   */
+  const youTubePlaylistIdOf = (url: string): string | null => {
+    try {
+      const parsed = new URL(url);
+      if (!/(^|\.)(youtube\.com|youtu\.be)$/i.test(parsed.hostname)) return null;
+      const list = parsed.searchParams.get('list');
+      if (list) return list.replace(/^VL/, '');
+      const browse = /\/browse\/VL([\w-]+)/.exec(parsed.pathname);
+      return browse ? browse[1] : null;
+    } catch {
+      return null;
+    }
+  };
+
   const fetchWatchedPlaylistSource = async (playlist: {
     id: string;
     url: string;
     service: WatchedPlaylistRecord['service'];
+    target?: WatchedPlaylistRecord['target'];
   }) => {
     if (playlist.service === 'qobuz') {
       const {playlistInfo, tracks} = await fetchAllPlaylistTracks(String(playlist.id));
@@ -991,6 +1183,65 @@ export const createQobuzWatchlistService = ({
           ),
         },
         tracks,
+      };
+    }
+
+    /*
+     * Deezer and YouTube Music playlists are read from their own catalogue.
+     *
+     * Everything that is not Qobuz used to go through parseToQobuz below,
+     * which converts Spotify and Tidal links and refuses the rest — so a
+     * Deezer playlist was accepted, recognised as Deezer, and then failed
+     * every scan with "Unsupported monitored playlist type: deezer".
+     */
+    if (playlist.service === 'deezer') {
+      if (!fetchDeezerPlaylist) throw new Error('Deezer playlists are not available on this server.');
+      const {info, tracks} = await fetchDeezerPlaylist(String(playlist.id));
+      return {
+        playlistInfo: {
+          id: String(playlist.id),
+          title: String(info?.TITLE || info?.title || 'Playlist'),
+          owner: String(info?.PARENT_USERNAME || info?.creator?.name || 'Deezer'),
+          image: normalizePlaylistImage(deezerCover(info?.PLAYLIST_PICTURE, 'playlist'), info?.picture_xl),
+        },
+        tracks: (Array.isArray(tracks) ? tracks : []).map(fromDeezerTrack).filter((track) => track.id),
+      };
+    }
+
+    if (playlist.service === 'ytmusic') {
+      if (!fetchYtMusicPlaylist) throw new Error('YouTube Music is not available on this server.');
+      const found = await fetchYtMusicPlaylist(`VL${String(playlist.id).replace(/^VL/, '')}`);
+      if (!found) throw new Error('That YouTube Music playlist could not be read.');
+      return {
+        playlistInfo: {
+          id: String(playlist.id),
+          title: String(found.title || 'Playlist'),
+          owner: String(found.artist || 'YouTube Music'),
+          image: normalizePlaylistImage(found.cover),
+        },
+        tracks: (Array.isArray(found.tracks) ? found.tracks : []).map(fromYtMusicTrack).filter((track) => track.id),
+      };
+    }
+
+    if ((playlist.service === 'spotify' || playlist.service === 'tidal') && playlist.target === 'deezer') {
+      if (!fetchConvertedToDeezer) throw new Error('Converting to Deezer is not available on this server.');
+      const [converted, spotifyMeta, tidalMeta] = await Promise.all([
+        fetchConvertedToDeezer(String(playlist.url)),
+        playlist.service === 'spotify' ? fetchSpotifyWatchlistPlaylistMeta(playlist.id) : Promise.resolve(null),
+        playlist.service === 'tidal' ? fetchTidalWatchlistPlaylistMeta(playlist.id) : Promise.resolve(null),
+      ]);
+      const meta = spotifyMeta || tidalMeta;
+      const info = converted?.info || {};
+      return {
+        playlistInfo: {
+          id: String(playlist.id),
+          title: String(meta?.title || info.TITLE || info.title || info.name || 'Playlist'),
+          owner: String(meta?.owner || info.PARENT_USERNAME || info.owner?.display_name || playlist.service),
+          image: normalizePlaylistImage(meta?.image, info.image, deezerCover(info.PLAYLIST_PICTURE, 'playlist')),
+        },
+        tracks: (Array.isArray(converted?.tracks) ? converted.tracks : [])
+          .map(fromDeezerTrack)
+          .filter((track) => track.id),
       };
     }
 
@@ -1034,10 +1285,12 @@ export const createQobuzWatchlistService = ({
     };
   };
 
-  const removeWatchedArtist = (artistId: string) => {
+  const removeWatchedArtist = (artistId: string, service?: string) => {
     const state = store.update((draft) => {
-      draft.watchedArtists = draft.watchedArtists.filter((artist) => String(artist.id) !== String(artistId));
-      draft.candidates = draft.candidates.filter((candidate) => String(candidate.artistId) !== String(artistId));
+      draft.watchedArtists = draft.watchedArtists.filter((artist) => !isArtist(artist, artistId, service));
+      draft.candidates = draft.candidates.filter(
+        (candidate) => !isArtist({id: candidate.artistId, service: candidate.service}, artistId, service),
+      );
     });
     pushMonitorHistory('artists', 'info', `Removed artist monitor`, `Artist ${artistId}`);
     return enrichState(state);
@@ -1047,7 +1300,11 @@ export const createQobuzWatchlistService = ({
     const state = store.getState();
     const processedByKey = new Map(state.processedAlbums.map((entry) => [entry.normalizedKey, entry]));
     const qualityProfile = readQualityProfile(conf);
-    const libraryTokens = await collectFilesystemTokens(getQobuzPath(), qualityProfile.cutoff === 'hires');
+    const artistService = normaliseService(artist.service);
+    const libraryTokens = await collectFilesystemTokens(
+      getServicePath(artistService),
+      qualityProfile.cutoff === 'hires',
+    );
     const nextCandidates: WatchlistCandidateRecord[] = [];
 
     // Which release kinds the user wants collected at all. Anything else is
@@ -1084,7 +1341,10 @@ export const createQobuzWatchlistService = ({
        * short-circuited on `already-processed` and never looked at quality.
        */
       const haveTier = libraryTokens.get(normalizedTitle) ?? null;
-      const availableTier = bestAvailableTier('qobuz', album);
+      // What this artist's own service can deliver. YouTube Music never
+      // offers more than lossy, so it can never be an upgrade.
+      const availableTier: QualityTier =
+        artistService === 'ytmusic' ? 'mp3' : bestAvailableTier(artistService === 'deezer' ? 'deezer' : 'qobuz', album);
       const upgradable = needsUpgrade(haveTier, qualityProfile, availableTier);
 
       if (upgradable) {
@@ -1170,7 +1430,7 @@ export const createQobuzWatchlistService = ({
         title,
         album: String(track?.album?.title || ''),
         image: String(track?.album?.image?.thumbnail || track?.album?.image?.small || track?.album?.image?.large || ''),
-        service: normaliseService((playlist as any)?.service),
+        service: downloadServiceOf(playlist),
         normalizedKey,
         reason,
         duplicateSource: duplicateSource || undefined,
@@ -1183,6 +1443,13 @@ export const createQobuzWatchlistService = ({
   };
 
   const getArtistTracks = async (artist: WatchedArtistRecord, limit = 20) => {
+    /*
+     * Qobuz only. Both lookups below are Qobuz's, and for any other artist
+     * they search Qobuz by name and return Qobuz tracks — which were then
+     * queued labelled as the artist's own service and failed. Nothing in the
+     * interface turns this on for an artist, so returning nothing loses nothing.
+     */
+    if (normaliseService(artist.service) !== 'qobuz') return [];
     await ensureQobuzSearchReady();
     let items: any[] = [];
 
@@ -1264,23 +1531,43 @@ export const createQobuzWatchlistService = ({
     return {state: enrichState(nextState), queueItems};
   };
 
-  const addWatchedPlaylist = async (url: string) => {
-    const info = await getUrlParts(String(url || '').trim(), true);
-    const serviceByType: Record<string, WatchedPlaylistRecord['service'] | undefined> = {
-      'qobuz-playlist': 'qobuz',
-      'spotify-playlist': 'spotify',
-      'tidal-playlist': 'tidal',
-      playlist: 'deezer',
-    };
-    const playlistService = serviceByType[String(info.type)];
-    if (!playlistService) {
+  const addWatchedPlaylist = async (rawUrl: string, preferredService?: string) => {
+    const trimmed = String(rawUrl || '').trim();
+    let info: {id: string; type?: string};
+    let detectedService: WatchedPlaylistRecord['service'] | undefined;
+    // What gets stored and re-read on every scan. A YouTube link is rewritten
+    // to its canonical playlist address, so a watch link that happens to carry
+    // a list id is followed as the list, not the one video it was opened on.
+    let url = trimmed;
+
+    const ytListId = youTubePlaylistIdOf(trimmed);
+    if (ytListId) {
+      info = {id: ytListId, type: 'ytmusic-playlist'};
+      detectedService = 'ytmusic';
+      url = `https://music.youtube.com/playlist?list=${ytListId}`;
+    } else {
+      info = await getUrlParts(trimmed, true);
+      const serviceByType: Record<string, WatchedPlaylistRecord['service'] | undefined> = {
+        'qobuz-playlist': 'qobuz',
+        'spotify-playlist': 'spotify',
+        'tidal-playlist': 'tidal',
+        playlist: 'deezer',
+      };
+      detectedService = serviceByType[String(info.type)];
+    }
+    if (!detectedService) {
       throw new Error('That URL is not a supported playlist link.');
     }
+    // A const, so the narrowing above holds inside the store callback below.
+    const playlistService: WatchedPlaylistRecord['service'] = detectedService;
+    const target =
+      playlistService === 'spotify' || playlistService === 'tidal' ? conversionTargetFor(preferredService) : undefined;
 
     const {playlistInfo, tracks} = await fetchWatchedPlaylistSource({
       id: String(info.id),
       url: String(url),
       service: playlistService,
+      target,
     });
     const state = store.update((draft) => {
       const existing = draft.watchedPlaylists.find(
@@ -1295,6 +1582,7 @@ export const createQobuzWatchlistService = ({
         existing.owner = nextOwner;
         existing.image = nextImage || existing.image;
         existing.service = playlistService;
+        existing.target = target;
         existing.status = 'idle';
         existing.lastError = '';
         existing.lastTrackCount = tracks.length;
@@ -1307,6 +1595,7 @@ export const createQobuzWatchlistService = ({
         title: nextTitle,
         owner: nextOwner,
         service: playlistService,
+        target,
         image: nextImage,
         lastCheckedAt: null,
         status: 'idle',
@@ -1320,11 +1609,19 @@ export const createQobuzWatchlistService = ({
     return enrichState(state);
   };
 
-  const removeWatchedPlaylist = (playlistId: string) => {
+  const removeWatchedPlaylist = (playlistId: string, service?: string) => {
+    const target = store.getState().watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, service));
+    const targetService = target ? downloadServiceOf(target) : null;
     const state = store.update((draft) => {
-      draft.watchedPlaylists = draft.watchedPlaylists.filter((entry) => String(entry.id) !== String(playlistId));
+      draft.watchedPlaylists = draft.watchedPlaylists.filter((entry) => !isPlaylist(entry, playlistId, service));
+      // Candidates are stamped with the service their tracks download from,
+      // which for a Spotify or Tidal playlist is Qobuz — hence the normalising.
       draft.playlistCandidates = draft.playlistCandidates.filter(
-        (entry) => String(entry.playlistId) !== String(playlistId),
+        (entry) =>
+          !(
+            String(entry.playlistId) === String(playlistId) &&
+            (!targetService || normaliseService(entry.service) === targetService)
+          ),
       );
     });
     pushMonitorHistory('playlists', 'info', `Removed playlist monitor`, `Playlist ${playlistId}`);
@@ -1334,16 +1631,20 @@ export const createQobuzWatchlistService = ({
   const queueWatchedPlaylistTracks = async (
     playlistId: string,
     trackIds: string[],
-    options: {sourceTracks?: any[]; playlistTitle?: string} = {},
+    options: {sourceTracks?: any[]; playlistTitle?: string; service?: string} = {},
   ) => {
     const current = store.getState();
-    const watchedPlaylist = current.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+    const watchedPlaylist = current.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, options.service));
     if (!watchedPlaylist) {
       return {state: getState(), queueItems: []};
     }
+    const playlistTarget = downloadServiceOf(watchedPlaylist);
 
     const targets = current.playlistCandidates.filter(
-      (candidate) => String(candidate.playlistId) === String(playlistId) && trackIds.includes(String(candidate.id)),
+      (candidate) =>
+        String(candidate.playlistId) === String(playlistId) &&
+        normaliseService(candidate.service) === playlistTarget &&
+        trackIds.includes(String(candidate.id)),
     );
     const queueableTargets = targets.filter((candidate) => ['new', 'needs-review'].includes(candidate.reason));
     const queueableIds = new Set(queueableTargets.map((candidate) => String(candidate.id)));
@@ -1357,6 +1658,7 @@ export const createQobuzWatchlistService = ({
           id: String(watchedPlaylist.id),
           url: String(watchedPlaylist.url),
           service: watchedPlaylist.service,
+          target: watchedPlaylist.target,
         });
         allPlaylistTracks = sourceSnapshot.tracks.filter(Boolean);
       } catch {
@@ -1367,7 +1669,39 @@ export const createQobuzWatchlistService = ({
       }
     }
 
-    const queueItems = queueableTargets.length
+    /*
+     * Where the batch downloads, stated on the batch.
+     *
+     * The wrapper says `service: 'user-playlist'`, which names the wrapper,
+     * not a destination — so each dispatcher guessed: the server sent anything
+     * not Deezer to Qobuz, the interface sent it to whichever service the app
+     * happened to be showing. A Deezer playlist's tracks were then fetched with
+     * Qobuz's quality and folder, or the other way round.
+     *
+     * YouTube Music cannot ride in that wrapper at all — the download queue
+     * only knows the two lossless services — so it travels as its own kind.
+     */
+    const ytMusicItems = queueableTargets.length
+      ? [
+          {
+            id: `watchlist-ytmusic-${playlistId}-${Date.now()}`,
+            title: playlistTitle,
+            artist: `${queueableTargets.length} tracks`,
+            type: 'ytmusic-playlist',
+            service: 'ytmusic',
+            tracks: queueableTargets.map((candidate) => ({
+              videoId: String(candidate.rawData?.videoId || candidate.id),
+              title: candidate.title,
+              artist: candidate.artist,
+              album: candidate.album || '',
+              cover: String(candidate.rawData?.cover || candidate.image || ''),
+              musicVideoType: candidate.rawData?.musicVideoType,
+            })),
+          },
+        ]
+      : [];
+
+    const playlistItems = queueableTargets.length
       ? [
           {
             id: `watchlist-playlist-${playlistId}-${Date.now()}`,
@@ -1375,6 +1709,7 @@ export const createQobuzWatchlistService = ({
             artist: `${queueableTargets.length} tracks`,
             type: 'playlist',
             service: 'user-playlist',
+            targetService: playlistTarget,
             playlistData: {
               id: playlistId,
               title: playlistTitle,
@@ -1388,6 +1723,8 @@ export const createQobuzWatchlistService = ({
           },
         ]
       : [];
+
+    const queueItems = playlistTarget === 'ytmusic' ? ytMusicItems : playlistItems;
 
     const state = store.update((draft) => {
       const processedAt = new Date().toISOString();
@@ -1419,13 +1756,18 @@ export const createQobuzWatchlistService = ({
     return {state: enrichState(state), queueItems};
   };
 
-  const refreshWatchedPlaylist = async (playlistId: string, options: {allowAutoQueue?: boolean} = {}) => {
+  const refreshWatchedPlaylist = async (
+    playlistId: string,
+    options: {allowAutoQueue?: boolean; service?: string} = {},
+  ) => {
     const current = store.getState();
-    const watchedPlaylist = current.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+    const watchedPlaylist = current.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, options.service));
     if (!watchedPlaylist) return {state: getState(), queueItems: [] as any[]};
+    const service = String(watchedPlaylist.service);
+    const candidateService = downloadServiceOf(watchedPlaylist);
 
     store.update((draft) => {
-      const playlist = draft.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+      const playlist = draft.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, service));
       if (playlist) {
         playlist.status = 'checking';
         playlist.lastError = '';
@@ -1437,11 +1779,12 @@ export const createQobuzWatchlistService = ({
         id: String(watchedPlaylist.id),
         url: String(watchedPlaylist.url),
         service: watchedPlaylist.service,
+        target: watchedPlaylist.target,
       });
       const candidates = await classifyPlaylistTracks(watchedPlaylist, tracks);
 
       const state = store.update((draft) => {
-        const playlist = draft.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+        const playlist = draft.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, service));
         if (playlist) {
           playlist.status = 'ready';
           playlist.lastCheckedAt = new Date().toISOString();
@@ -1452,7 +1795,11 @@ export const createQobuzWatchlistService = ({
           playlist.image = String(playlistInfo?.image || playlist.image || '');
         }
         draft.playlistCandidates = draft.playlistCandidates.filter(
-          (candidate) => String(candidate.playlistId) !== String(playlistId),
+          (candidate) =>
+            !(
+              String(candidate.playlistId) === String(playlistId) &&
+              normaliseService(candidate.service) === candidateService
+            ),
         );
         draft.playlistCandidates.push(...candidates);
       });
@@ -1468,6 +1815,7 @@ export const createQobuzWatchlistService = ({
           const queued = await queueWatchedPlaylistTracks(String(playlistId), autoTrackIds, {
             sourceTracks: tracks,
             playlistTitle: String(playlistInfo?.title || watchedPlaylist.title),
+            service,
           });
           nextState = queued.state;
           queueItems.push(...queued.queueItems);
@@ -1477,7 +1825,7 @@ export const createQobuzWatchlistService = ({
       return {state: nextState, queueItems};
     } catch (error: any) {
       const state = store.update((draft) => {
-        const playlist = draft.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+        const playlist = draft.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, service));
         if (playlist) {
           playlist.status = 'error';
           playlist.lastCheckedAt = new Date().toISOString();
@@ -1493,20 +1841,22 @@ export const createQobuzWatchlistService = ({
     let nextState = getState();
     const queueItems: any[] = [];
     for (const playlist of state.watchedPlaylists) {
-      const refreshed = await refreshWatchedPlaylist(String(playlist.id), options);
+      const refreshed = await refreshWatchedPlaylist(String(playlist.id), {...options, service: playlist.service});
       nextState = refreshed.state;
       queueItems.push(...refreshed.queueItems);
     }
     return {state: nextState, queueItems};
   };
 
-  const refreshWatchedArtist = async (artistId: string, options: {allowAutoQueue?: boolean} = {}) => {
+  const refreshWatchedArtist = async (artistId: string, options: {allowAutoQueue?: boolean; service?: string} = {}) => {
     const current = store.getState();
-    const watchedArtist = current.watchedArtists.find((artist) => String(artist.id) === String(artistId));
+    const watchedArtist = current.watchedArtists.find((artist) => isArtist(artist, artistId, options.service));
     if (!watchedArtist) return {state: getState(), queueItems: [] as any[]};
+    // Pinned to the entry found, so every lookup below means the same artist.
+    const service = normaliseService(watchedArtist.service);
 
     store.update((draft) => {
-      const artist = draft.watchedArtists.find((entry) => String(entry.id) === String(artistId));
+      const artist = draft.watchedArtists.find((entry) => isArtist(entry, artistId, service));
       if (artist) {
         artist.status = 'checking';
         artist.lastError = '';
@@ -1514,7 +1864,8 @@ export const createQobuzWatchlistService = ({
     });
 
     try {
-      if (watchedArtist.service !== 'deezer') await ensureQobuzSearchReady();
+      // Only Qobuz needs its search session; the other two have their own.
+      if (service === 'qobuz') await ensureQobuzSearchReady();
       const albums = await fetchAllArtistAlbums(watchedArtist);
       // Snapshot the discography while we have it. Library reads this rather
       // than the candidate queue, which empties as releases are downloaded.
@@ -1522,13 +1873,15 @@ export const createQobuzWatchlistService = ({
       const candidates = await classifyAlbums(watchedArtist, albums);
 
       const state = store.update((draft) => {
-        const artist = draft.watchedArtists.find((entry) => String(entry.id) === String(artistId));
+        const artist = draft.watchedArtists.find((entry) => isArtist(entry, artistId, service));
         if (artist) {
           artist.status = 'ready';
           artist.lastCheckedAt = new Date().toISOString();
           artist.lastError = '';
         }
-        draft.candidates = draft.candidates.filter((candidate) => String(candidate.artistId) !== String(artistId));
+        draft.candidates = draft.candidates.filter(
+          (candidate) => !isArtist({id: candidate.artistId, service: candidate.service}, artistId, service),
+        );
         draft.candidates.push(...candidates);
       });
 
@@ -1555,7 +1908,7 @@ export const createQobuzWatchlistService = ({
       return {state: nextState, queueItems};
     } catch (error: any) {
       const state = store.update((draft) => {
-        const artist = draft.watchedArtists.find((entry) => String(entry.id) === String(artistId));
+        const artist = draft.watchedArtists.find((entry) => isArtist(entry, artistId, service));
         if (artist) {
           artist.status = 'error';
           artist.lastCheckedAt = new Date().toISOString();
@@ -1571,7 +1924,7 @@ export const createQobuzWatchlistService = ({
     let nextState = getState();
     const queueItems: any[] = [];
     for (const artist of state.watchedArtists) {
-      const refreshed = await refreshWatchedArtist(String(artist.id), options);
+      const refreshed = await refreshWatchedArtist(String(artist.id), {...options, service: artist.service});
       nextState = refreshed.state;
       queueItems.push(...refreshed.queueItems);
     }
@@ -1648,9 +2001,9 @@ export const createQobuzWatchlistService = ({
     return queueWatchedArtistReleases(targetCandidates.map((candidate) => String(candidate.id)));
   };
 
-  const updateWatchedArtistRules = (artistId: string, rules: WatchedArtistRecord['rules']) => {
+  const updateWatchedArtistRules = (artistId: string, rules: WatchedArtistRecord['rules'], service?: string) => {
     const nextState = store.update((draft) => {
-      const artist = draft.watchedArtists.find((entry) => String(entry.id) === String(artistId));
+      const artist = draft.watchedArtists.find((entry) => isArtist(entry, artistId, service));
       if (!artist) return;
       artist.rules = {
         autoQueueAlbums: Boolean(rules?.autoQueueAlbums),
@@ -1661,9 +2014,9 @@ export const createQobuzWatchlistService = ({
     return enrichState(nextState);
   };
 
-  const updateWatchedPlaylistRules = (playlistId: string, rules: WatchedPlaylistRecord['rules']) => {
+  const updateWatchedPlaylistRules = (playlistId: string, rules: WatchedPlaylistRecord['rules'], service?: string) => {
     const nextState = store.update((draft) => {
-      const playlist = draft.watchedPlaylists.find((entry) => String(entry.id) === String(playlistId));
+      const playlist = draft.watchedPlaylists.find((entry) => isPlaylist(entry, playlistId, service));
       if (!playlist) return;
       playlist.rules = {
         autoQueueTracks: Boolean(rules?.autoQueueTracks),
@@ -1815,6 +2168,34 @@ export const createQobuzWatchlistService = ({
     await Promise.resolve(dispatchQueueItems(queueItems, {autoStart: true, source}));
   };
 
+  /**
+   * Start downloading what a scan found, and say so plainly if that fails.
+   *
+   * A failure here — usually an expired login for the service the items
+   * belong to — used to propagate out of the scan, so a scan that had read
+   * everything and found new releases was reported as a failed scan, under the
+   * download service's error. Shown beside the add-playlist form, that read as
+   * if adding a playlist had failed. The scan's results are kept either way.
+   */
+  const dispatchFound = async (kind: MonitorKind, queueItems: any[], source: string): Promise<string | undefined> => {
+    try {
+      await maybeDispatchQueueItems(queueItems, source);
+      return undefined;
+    } catch (error: any) {
+      const raw = String(error?.message || 'the download could not start');
+      // Said the way someone can act on: the provider error names an internal
+      // provider and quotes the service's own code.
+      const reason = /NEED_USER_AUTH|user auth/i.test(raw)
+        ? 'your Deezer login (ARL) has expired — paste a fresh one in Settings'
+        : /Qobuz rejected your credentials/i.test(raw)
+        ? 'Qobuz rejected your login — update the Qobuz token in Settings'
+        : raw;
+      const found = `${queueItems.length} new item${queueItems.length === 1 ? '' : 's'}`;
+      pushMonitorHistory(kind, 'warning', `Found ${found} but could not start downloading them`, reason);
+      return `Found ${found}, but could not download ${queueItems.length === 1 ? 'it' : 'them'}: ${reason}`;
+    }
+  };
+
   const executeMonitorRun = async (kind: MonitorKind, reason = 'scheduled') => {
     if (kind === 'artists') {
       const result = await refreshAllWatchedArtists({allowAutoQueue: true});
@@ -1832,8 +2213,8 @@ export const createQobuzWatchlistService = ({
       );
       const enriched = enrichState(nextState);
       broadcastState?.(enriched);
-      await maybeDispatchQueueItems(result.queueItems, `artists-${reason}`);
-      return {state: enriched, queueItems: result.queueItems};
+      const dispatchError = await dispatchFound('artists', result.queueItems, `artists-${reason}`);
+      return {state: enriched, queueItems: result.queueItems, dispatchError};
     }
 
     const result = await refreshAllWatchedPlaylists({allowAutoQueue: true});
@@ -1851,8 +2232,8 @@ export const createQobuzWatchlistService = ({
     );
     const enriched = enrichState(nextState);
     broadcastState?.(enriched);
-    await maybeDispatchQueueItems(result.queueItems, `playlists-${reason}`);
-    return {state: enriched, queueItems: result.queueItems};
+    const dispatchError = await dispatchFound('playlists', result.queueItems, `playlists-${reason}`);
+    return {state: enriched, queueItems: result.queueItems, dispatchError};
   };
 
   const runMonitorNow = async (kind: MonitorKind) => executeMonitorRun(kind, 'manual');

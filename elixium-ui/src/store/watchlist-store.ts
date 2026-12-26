@@ -8,6 +8,15 @@ export interface WatchedArtist {
   lastChecked?: string;
   newReleases?: number;
   /**
+   * The catalogue the artist belongs to. Removing, refreshing and saving rules
+   * send it along: the services number their artists independently, so an id
+   * alone can name somebody else.
+   */
+  service?: string;
+  /** The server's scan state, so a failing artist says so instead of going quiet. */
+  status?: string;
+  lastError?: string;
+  /**
    * Server-side automation rules. When autoQueueAlbums is on, a scheduled
    * scan queues and downloads new releases without asking — this is what
    * makes the watchlist run unattended rather than only building a list.

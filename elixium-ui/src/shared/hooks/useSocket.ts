@@ -60,6 +60,16 @@ export function useSocket() {
     s.on(ON.DIRECT_DOWNLOAD_START, () => setRunning(true));
 
     /*
+     * Watchlist errors, wherever the person is. Adding a playlist from Search,
+     * Charts or a playlist window had no one listening for the reply, so a
+     * failure there was silent; the Watchlist page's form heard every error
+     * instead and presented it as its own.
+     */
+    s.on(ON.WATCHLIST_ERROR, (data: {message?: string}) => {
+      toast.error('Watchlist', {description: data?.message || 'Something went wrong.'});
+    });
+
+    /*
      * Conversion outcome. A cross-service download can complete while quietly
      * dropping tracks that had no match; this is the only place the user finds
      * out which ones.
@@ -124,19 +134,35 @@ export function useSocket() {
        * service the app is currently pointed at.
        */
       /*
-       * Only Deezer and Qobuz reach the queue: a YouTube Music item is resolved
-       * onto one of them before it is ever queued, so it cannot be the fallback
-       * for an item that arrived without a service of its own.
+       * YouTube Music items leave here for the server's own YouTube Music
+       * downloader — the download queue below only knows Deezer and Qobuz, and
+       * a YouTube browse id means nothing to either.
+       *
+       * A playlist batch says where its tracks go in `targetService`. Without
+       * it, the batch went to whichever service the app happened to be
+       * showing, so a Qobuz playlist downloaded while browsing Deezer was
+       * fetched with Deezer's quality and folder. The app's service is now only
+       * the fallback for an item that arrives saying nothing at all.
        */
       const appService = useAppStore.getState().service;
       const fallbackService: 'deezer' | 'qobuz' = appService === 'qobuz' ? 'qobuz' : 'deezer';
       const groups = new Map<'deezer' | 'qobuz', Array<Record<string, unknown>>>();
+      const ytmusicItems: Array<Record<string, unknown>> = [];
 
       for (const item of queue) {
         const raw = item?.service;
-        const target: 'deezer' | 'qobuz' = raw === 'deezer' || raw === 'qobuz' ? raw : fallbackService;
+        if (raw === 'ytmusic') {
+          ytmusicItems.push(item);
+          continue;
+        }
+        const declared = raw === 'user-playlist' ? item?.targetService : raw;
+        const target: 'deezer' | 'qobuz' = declared === 'deezer' || declared === 'qobuz' ? declared : fallbackService;
         if (!groups.has(target)) groups.set(target, []);
         (groups.get(target) as Array<Record<string, unknown>>).push(item);
+      }
+
+      if (ytmusicItems.length) {
+        s.emit('downloadWatchlistYtMusic', {queue: ytmusicItems});
       }
 
       setRunning(true);
@@ -172,6 +198,7 @@ export function useSocket() {
       s.off(ON.DOWNLOAD_COMPLETE);
       s.off(ON.DOWNLOAD_ERROR);
       s.off(ON.DIRECT_DOWNLOAD_START);
+      s.off(ON.WATCHLIST_ERROR);
       s.off('conversionReport');
       s.off(ON.WATCHLIST_QUEUE_ITEMS);
     };

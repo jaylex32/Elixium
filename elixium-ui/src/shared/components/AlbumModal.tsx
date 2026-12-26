@@ -7,7 +7,6 @@ import {useDownload} from '@/shared/hooks/useDownload';
 import {Button} from '@/shared/components/ui/Button';
 import {keepOpenForSelection} from '@/shared/lib/keep-open-for-selection';
 import {FavoriteButton} from '@/shared/components/FavoriteButton';
-import {getSocket} from '@/shared/lib/socket';
 import {toast} from 'sonner';
 import {TrackRowSkeleton} from '@/shared/components/ui/Skeleton';
 import {TrackActions} from '@/shared/components/TrackActions';
@@ -22,6 +21,7 @@ import type {Service} from '@/types';
 import {extractCover} from '@/shared/lib/cover';
 import type {AlbumCardData} from './AlbumCard';
 import {serviceLabel} from '@/shared/lib/desktop';
+import {requestWatchPlaylist, watchPlaylistUrl} from '@/shared/lib/watch-url';
 
 interface AlbumModalProps {
   album: AlbumCardData & {service: Service};
@@ -62,15 +62,11 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
    * canonical URL is derivable from its id and service.
    */
   const isPlaylist = album.type === 'playlist';
-  const playlistUrl = isPlaylist
-    ? album.service === 'deezer'
-      ? `https://www.deezer.com/playlist/${album.id}`
-      : `https://play.qobuz.com/playlist/${album.id}`
-    : undefined;
+  const playlistUrl = isPlaylist ? watchPlaylistUrl(album.id, album.service) : undefined;
 
   const watchPlaylist = () => {
     if (!playlistUrl) return;
-    getSocket().emit('addWatchedPlaylist', {url: playlistUrl});
+    requestWatchPlaylist(playlistUrl);
     toast.success(`Watching ${album.title}`, {description: 'New tracks will appear in your watchlist.'});
   };
 

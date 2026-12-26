@@ -13,7 +13,7 @@ import {CardSkeleton} from '@/shared/components/ui/Skeleton';
 import {Input} from '@/shared/components/ui/Input';
 import {InfiniteSentinel} from '@/shared/components/InfiniteSentinel';
 import {SelectionToggle} from '@/shared/components/SelectionToggle';
-import {getSocket} from '@/shared/lib/socket';
+import {requestWatchPlaylist} from '@/shared/lib/watch-url';
 import {cn} from '@/shared/lib/utils';
 import type {Service} from '@/types';
 
@@ -292,7 +292,7 @@ export function PlaylistsPage() {
                     {r.url && (
                       <button
                         onClick={() => {
-                          getSocket().emit('addWatchedPlaylist', {url: r.url});
+                          requestWatchPlaylist(r.url);
                           toast.info(`Watching ${r.title}`, {
                             description: 'New tracks will appear in your watchlist.',
                           });
