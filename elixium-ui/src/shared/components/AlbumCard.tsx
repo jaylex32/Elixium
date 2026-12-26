@@ -1,4 +1,4 @@
-import {Download, Play, Music2, Eye} from 'lucide-react';
+import {Download, Play, Music2, Eye, CheckSquare} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import {coverAtSize, CARD_COVER_PX} from '@/shared/lib/cover';
 import {Button} from '@/shared/components/ui/Button';
@@ -6,9 +6,16 @@ import {ExplicitBadge} from '@/shared/components/ExplicitBadge';
 import {SelectCheckbox} from '@/shared/components/SelectCheckbox';
 import {useSelectionStore, type SelectableItem} from '@/store/selection-store';
 import {ArtistLink, AlbumLink} from '@/shared/components/RelationLinks';
-import type {Relations} from '@/shared/lib/relations';
+import {hasRelationItems, type Relations} from '@/shared/lib/relations';
 import type {Service} from '@/types';
-import {DownloadQualityContext} from '@/shared/components/DownloadQuality';
+import {DownloadQualityContext, DownloadQualityItems} from '@/shared/components/DownloadQuality';
+import {
+  MenuItem,
+  MenuSeparator,
+  OverflowMenu,
+  RelationMenuItems,
+} from '@/shared/components/OverflowMenu';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 
 export interface AlbumCardData {
   id: string;
@@ -58,6 +65,16 @@ export function AlbumCard({
   const isSelected = useSelectionStore((s) => (selectable ? Boolean(s.items[`${selectable.service}:${selectable.type}:${selectable.id}`]) : false));
   const toggle = useSelectionStore((s) => s.toggle);
   const beginWith = useSelectionStore((s) => s.beginWith);
+  const touch = useTouchUi();
+
+  /*
+   * What the touch menu holds: everything the hover overlay and the two links
+   * offered. The album is only named for a track card, as in the caption.
+   */
+  const menuService = service ?? selectable?.service;
+  const hideAlbum = album.type !== 'track';
+  const showRelations = Boolean(service) && hasRelationItems({relations, hideAlbum});
+  const hasMenu = Boolean(onPlay || onDownload || onWatch || selectable || showRelations);
 
   /* While selecting, the whole card toggles instead of opening — opening a
      modal mid-selection loses the run of choices the user was making. */
@@ -74,14 +91,22 @@ export function AlbumCard({
         'group relative flex cursor-pointer flex-col gap-2.5 rounded-md border border-border bg-card-bg p-3',
         // Depth on hover: the card lifts and casts a real shadow rather than
         // only changing its border colour.
-        'transition-all duration-base ease-out hover:-translate-y-1 hover:border-accent/40 hover:bg-surface-bg hover:shadow-lg',
+        'transition-all duration-base ease-out',
+        // A phone keeps "hover" on whatever was tapped last, which left the
+        // card stuck in the air.
+        touch
+          ? 'active:bg-surface-bg'
+          : 'hover:-translate-y-1 hover:border-accent/40 hover:bg-surface-bg hover:shadow-lg',
         className,
       )}
       onClick={handleClick}
     >
       {/* Cover */}
       <div className="relative aspect-square w-full overflow-hidden rounded-sm bg-surface-bg shadow-sm">
-        {selectable && (
+        {/* Shown on hover, which a finger does not have: on touch it was an
+            unseen target in the corner of every cover. The menu starts a
+            selection there, and the box appears once one is under way. */}
+        {selectable && (!touch || selectionActive) && (
           <div className="absolute left-1.5 top-1.5 z-20">
             <SelectCheckbox
               selected={isSelected}
@@ -112,7 +137,14 @@ export function AlbumCard({
             area and gives the tile a sense of depth even at rest. */}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-t from-black/45 to-transparent" />
 
-        {/* Hover overlay */}
+        {/*
+          Hover overlay, for a mouse only.
+
+          Faded out it still took taps, so on a phone the middle of every cover
+          was an invisible Play and Download: opening an album could just as
+          easily start it, or download it.
+        */}
+        {!touch && (
         <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/50 opacity-0 backdrop-blur-[2px] transition-opacity duration-base group-hover:opacity-100">
           {onPlay && (
             <Button
@@ -162,10 +194,12 @@ export function AlbumCard({
             </Button>
           )}
         </div>
+        )}
       </div>
 
       {/* Info */}
-      <div className="min-w-0">
+      <div className="flex min-w-0 items-start">
+      <div className="min-w-0 flex-1">
         <p className="flex items-center gap-1.5 text-sm font-semibold text-text-primary">
           <span className="truncate">{album.title}</span>
           {album.explicit && <ExplicitBadge />}
@@ -191,6 +225,50 @@ export function AlbumCard({
             {[album.year, album.tracks && `${album.tracks} tracks`].filter(Boolean).join(' · ')}
           </p>
         )}
+      </div>
+
+      {touch && hasMenu && !selectionActive && (
+        <OverflowMenu label={`More actions for ${album.title}`} iconSize={18} className="-mr-2 -mt-1.5">
+          {onPlay && (
+            <MenuItem onSelect={onPlay}>
+              <Play size={14} />
+              Play
+            </MenuItem>
+          )}
+          {showRelations && service && (
+            <RelationMenuItems
+              relations={relations}
+              service={service}
+              fallback={{artist: album.artist, cover: album.cover}}
+              hideAlbum={hideAlbum}
+            />
+          )}
+          {onWatch && (
+            <MenuItem onSelect={onWatch}>
+              <Eye size={14} />
+              Watch for new tracks
+            </MenuItem>
+          )}
+          {selectable && (
+            <MenuItem onSelect={() => beginWith(selectable)}>
+              <CheckSquare size={14} />
+              Select
+            </MenuItem>
+          )}
+          {onDownload && (
+            <>
+              <MenuSeparator />
+              <MenuItem onSelect={() => onDownload()}>
+                <Download size={14} />
+                Download
+              </MenuItem>
+              {menuService && (
+                <DownloadQualityItems service={menuService} onPick={(quality) => onDownload(quality)} />
+              )}
+            </>
+          )}
+        </OverflowMenu>
+      )}
       </div>
     </div>
   );

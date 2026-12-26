@@ -1,12 +1,19 @@
 import {useEffect, useRef} from 'react';
 import {motion, AnimatePresence} from 'framer-motion';
-import {X, Music2, Trash2, ChevronUp, ChevronDown, ListMusic, Play, Pause, Download} from 'lucide-react';
+import {X, Music2, Trash2, ChevronUp, ChevronDown, ListMusic, ListPlus, Play, Pause, Download} from 'lucide-react';
 import {cn, formatDuration} from '@/shared/lib/utils';
 import {usePlayerStore} from '@/store/player-store';
 import {Button} from '@/shared/components/ui/Button';
 import {useDownload} from '@/shared/hooks/useDownload';
 import {TrackByline} from '@/shared/components/RelationLinks';
-import {relationsOf} from '@/shared/lib/relations';
+import {hasRelationItems, relationsOf} from '@/shared/lib/relations';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
+import {
+  MenuItem,
+  MenuSeparator,
+  OverflowMenu,
+  RelationMenuItems,
+} from '@/shared/components/OverflowMenu';
 import {toast} from 'sonner';
 
 interface QueuePanelProps {
@@ -24,6 +31,7 @@ interface QueuePanelProps {
  */
 export function QueuePanel({open, onClose}: QueuePanelProps) {
   const {download} = useDownload();
+  const touch = useTouchUi();
 
   /* The queue is a list someone has already curated by hand, so grabbing the
      whole thing is the action most likely to be wanted here. */
@@ -53,6 +61,7 @@ export function QueuePanel({open, onClose}: QueuePanelProps) {
   const queueIndex = usePlayerStore((s) => s.queueIndex);
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const shuffle = usePlayerStore((s) => s.shuffle);
   const playAt = usePlayerStore((s) => s.playAt);
   const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
   const moveInQueue = usePlayerStore((s) => s.moveInQueue);
@@ -142,6 +151,16 @@ export function QueuePanel({open, onClose}: QueuePanelProps) {
                   {queue.map((track, index) => {
                     const isCurrent = index === queueIndex;
                     const isPast = index < queueIndex;
+                    const relations = relationsOf(track.rawData, track.service);
+                    const downloadTrack = () =>
+                      download({
+                        id: track.id,
+                        type: 'track',
+                        title: track.title,
+                        artist: track.artist,
+                        cover: track.cover,
+                        service: track.service,
+                      });
 
                     return (
                       <li
@@ -206,7 +225,7 @@ export function QueuePanel({open, onClose}: QueuePanelProps) {
                             <TrackByline
                               artist={track.artist}
                               album={track.album}
-                              relations={relationsOf(track.rawData, track.service)}
+                              relations={relations}
                               service={track.service}
                             />
                           </span>
@@ -218,24 +237,64 @@ export function QueuePanel({open, onClose}: QueuePanelProps) {
                           ) : null}
                         </div>
 
-                        {/* Reorder + remove. Always visible on touch, revealed on
-                            hover with a pointer, since there is no hover on a phone. */}
+                        {/* Four buttons side by side left a phone about a third
+                            of the row for the title, with Remove a few pixels
+                            from Move down. */}
+                        {touch && (
+                          <OverflowMenu label={`More actions for ${track.title}`} iconSize={18}>
+                            {hasRelationItems({relations}) && (
+                              <>
+                                <RelationMenuItems
+                                  relations={relations}
+                                  service={track.service}
+                                  fallback={track}
+                                  onNavigate={onClose}
+                                />
+                                <MenuSeparator />
+                              </>
+                            )}
+                            {/* Not while shuffling: the row below is not what
+                                plays next then, so moving it there would not. */}
+                            {!shuffle && !isCurrent && index !== queueIndex + 1 && (
+                              <MenuItem
+                                onSelect={() => moveInQueue(index, index < queueIndex ? queueIndex : queueIndex + 1)}
+                              >
+                                <ListPlus size={14} />
+                                Play next
+                              </MenuItem>
+                            )}
+                            <MenuItem disabled={index === 0} onSelect={() => moveInQueue(index, index - 1)}>
+                              <ChevronUp size={14} />
+                              Move up
+                            </MenuItem>
+                            <MenuItem
+                              disabled={index === queue.length - 1}
+                              onSelect={() => moveInQueue(index, index + 1)}
+                            >
+                              <ChevronDown size={14} />
+                              Move down
+                            </MenuItem>
+                            <MenuItem onSelect={downloadTrack}>
+                              <Download size={14} />
+                              Download
+                            </MenuItem>
+                            <MenuSeparator />
+                            <MenuItem className="text-danger" onSelect={() => removeFromQueue(index)}>
+                              <Trash2 size={14} />
+                              Remove from queue
+                            </MenuItem>
+                          </OverflowMenu>
+                        )}
+
+                        {/* Reorder + remove, revealed on hover with a pointer. */}
+                        {!touch && (
                         <span className="flex shrink-0 items-center gap-0.5 lg:opacity-0 lg:transition-opacity lg:group-hover:opacity-100 lg:group-focus-within:opacity-100">
                           <Button
                             variant="ghost"
                             size="icon-sm"
                             aria-label={`Download ${track.title}`}
                             title="Download this track"
-                            onClick={() =>
-                              download({
-                                id: track.id,
-                                type: 'track',
-                                title: track.title,
-                                artist: track.artist,
-                                cover: track.cover,
-                                service: track.service,
-                              })
-                            }
+                            onClick={downloadTrack}
                           >
                             <Download size={15} />
                           </Button>
@@ -267,6 +326,7 @@ export function QueuePanel({open, onClose}: QueuePanelProps) {
                             <Trash2 size={14} />
                           </Button>
                         </span>
+                        )}
                       </li>
                     );
                   })}

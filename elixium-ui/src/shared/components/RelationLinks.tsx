@@ -1,5 +1,6 @@
 import {cn} from '@/shared/lib/utils';
 import {useNavigationStore} from '@/store/navigation-store';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import type {Relations} from '@/shared/lib/relations';
 import type {Service} from '@/types';
 
@@ -11,6 +12,11 @@ import type {Service} from '@/types';
  * search for them again by name. Where the payload carries no id — some
  * playlist and conversion results have none — the text renders exactly as
  * before, so nothing ever looks clickable and then refuses to work.
+ *
+ * On a touch screen they are captions again, on purpose. A finger is not a
+ * pointer: these lines are a few pixels tall and sit in the middle of rows and
+ * cards people scroll and tap, so they were opened by mistake constantly. There
+ * the same destinations are in the three-dot menu — see OverflowMenu.
  */
 
 const linkClass =
@@ -31,11 +37,12 @@ interface LinkProps {
 
 export function ArtistLink({name, relations, service, className, onNavigate}: LinkProps & {name?: string}) {
   const openArtist = useNavigationStore((s) => s.openArtist);
+  const touch = useTouchUi();
   const label = name || relations?.artistName;
   if (!label) return null;
 
   const id = relations?.artistId;
-  if (!id) return <span className={cn('truncate', className)}>{label}</span>;
+  if (!id || touch) return <span className={cn('truncate', className)}>{label}</span>;
 
   return (
     <button
@@ -57,11 +64,12 @@ export function ArtistLink({name, relations, service, className, onNavigate}: Li
 
 export function AlbumLink({title, relations, service, className, onNavigate}: LinkProps & {title?: string}) {
   const openAlbum = useNavigationStore((s) => s.openAlbum);
+  const touch = useTouchUi();
   const label = title || relations?.albumTitle;
   if (!label) return null;
 
   const id = relations?.albumId;
-  if (!id) return <span className={cn('truncate', className)}>{label}</span>;
+  if (!id || touch) return <span className={cn('truncate', className)}>{label}</span>;
 
   return (
     <button
@@ -103,6 +111,7 @@ export function TrackByline({
   className,
   onNavigate,
 }: LinkProps & {artist?: string; album?: string}) {
+  const touch = useTouchUi();
   const albumTitle = album || relations?.albumTitle;
 
   /*
@@ -122,6 +131,16 @@ export function TrackByline({
         : [];
 
   if (credits.length === 0 && !albumTitle) return null;
+
+  /* One run of text, cut once at the end. Split into a piece per link, a narrow
+     row shortened every name separately and could end up showing none of them. */
+  if (touch) {
+    return (
+      <span className={cn('block min-w-0 truncate text-xs text-text-muted', className)}>
+        {[credits.map((credit) => credit.name).join(', '), albumTitle].filter(Boolean).join(' · ')}
+      </span>
+    );
+  }
 
   return (
     <span className={cn('flex min-w-0 items-center gap-1 text-xs text-text-muted', className)}>

@@ -471,3 +471,16 @@
     contain-intrinsic-size: auto 240px;
   }
 }
+
+/*
+ * Controls that a desktop reveals on hover, on a big touch screen.
+ *
+ * A tablet held sideways is wide enough for the desktop layout but has nothing
+ * to hover with, so everything written as "hidden until hover from lg up" was
+ * there to be tapped and never there to be seen.
+ */
+@media (hover: none) and (pointer: coarse) {
+  .lg\:opacity-0 {
+    opacity: 1 !important;
+  }
+}

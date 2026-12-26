@@ -20,6 +20,9 @@ import {ReleaseTypeFilter} from './ReleaseTypeFilter';
 import {ListSkeleton} from '@/shared/components/States';
 import {serviceLabel} from '@/shared/lib/desktop';
 import {TrackByline} from '@/shared/components/RelationLinks';
+import {OverflowMenu, RelationMenuItems} from '@/shared/components/OverflowMenu';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
+import type {Service} from '@/types';
 
 interface WatchlistState {
   watchedArtists?: Array<{
@@ -117,6 +120,7 @@ export function WatchlistPage() {
   const setPage = useAppStore((s) => s.setPage);
   const service = useAppStore((s) => s.service);
   const {download} = useDownload();
+  const touch = useTouchUi();
 
   // A watched playlist that cannot be scanned silently produces nothing. The
   // usual cause is an expired Spotify sp_dc cookie returning 401, which was
@@ -193,6 +197,7 @@ export function WatchlistPage() {
             artistId: a.artistId,
             cover: a.image ?? '',
             type: 'album' as const,
+            service: a.service,
             releaseDate: a.year ? String(a.year) : '',
             selected: false,
           })),
@@ -736,7 +741,12 @@ export function WatchlistPage() {
           )}
 
           <div className="space-y-2">
-            {wanted.slice(0, 200).map((item) => (
+            {wanted.slice(0, 200).map((item) => {
+              // The release's own service: opened with whichever one the app was
+              // showing, the id named somebody else entirely.
+              const itemService = (item.service as Service | undefined) ?? service;
+              const relations = {artistId: item.artistId, artistName: item.artist, artistPicture: item.cover};
+              return (
               <div
                 key={item.id}
                 onClick={() => toggleWanted(item.id)}
@@ -758,20 +768,22 @@ export function WatchlistPage() {
                 )}
                 <div className="flex-1 min-w-0">
                   <p className="text-sm font-medium text-text-primary truncate">{item.title}</p>
-                  <TrackByline
-                    artist={item.artist}
-                    relations={{artistId: item.artistId, artistName: item.artist, artistPicture: item.cover}}
-                    service={service}
-                  />
+                  <TrackByline artist={item.artist} relations={relations} service={itemService} />
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
                   <Badge variant="secondary" className="capitalize">
                     {item.type}
                   </Badge>
                   {item.releaseDate && <span className="text-xs text-text-muted">{item.releaseDate}</span>}
+                  {touch && item.artistId && (
+                    <OverflowMenu label={`More actions for ${item.title}`} iconSize={18} className="-mr-2">
+                      <RelationMenuItems relations={relations} service={itemService} />
+                    </OverflowMenu>
+                  )}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
           {wanted.length === 0 && (
             <div className="py-20 text-center text-text-muted">

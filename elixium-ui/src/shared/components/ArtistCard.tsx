@@ -1,4 +1,4 @@
-import {User, Download, Play} from 'lucide-react';
+import {User, Download, Play, CheckSquare} from 'lucide-react';
 import {toast} from 'sonner';
 import {cn} from '@/shared/lib/utils';
 import {coverAtSize, CARD_COVER_PX} from '@/shared/lib/cover';
@@ -8,6 +8,8 @@ import {useNavigationStore} from '@/store/navigation-store';
 import {useDownload} from '@/shared/hooks/useDownload';
 import {Button} from '@/shared/components/ui/Button';
 import {usePlayItem} from '@/shared/hooks/usePlayItem';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
+import {MenuItem, OverflowMenu} from '@/shared/components/OverflowMenu';
 import type {Artist} from '@/types';
 
 interface ArtistCardProps {
@@ -19,6 +21,7 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
   const {download} = useDownload();
   const {playItem} = usePlayItem();
   const openArtist = useNavigationStore((s) => s.openArtist);
+  const touch = useTouchUi();
 
   const selectable = {
     id: artist.id,
@@ -41,6 +44,16 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
     download({id: artist.id, type: 'artist', title: artist.name, cover: artist.picture, service: artist.service});
     toast.success(`Queued ${artist.name}'s discography`, {description: 'Every album, on the Downloads page.'});
   };
+
+  const playTopTracks = () =>
+    playItem({
+      id: artist.id,
+      type: 'artist',
+      service: artist.service,
+      title: artist.name,
+      artist: artist.name,
+      cover: artist.picture,
+    });
 
   return (
     <div className="group relative">
@@ -75,15 +88,45 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
       </button>
 
 
+      {/*
+        On touch the same actions, behind three dots.
+
+        The overlay below only fades in under a mouse, but its buttons take taps
+        whether or not they can be seen — so on a phone the middle of the
+        portrait was an unseen button that queued an entire discography.
+      */}
+      {touch && !selectionActive && (
+        <OverflowMenu
+          label={`More actions for ${artist.name}`}
+          iconSize={18}
+          className="absolute right-1 top-1 z-20"
+        >
+          <MenuItem onSelect={playTopTracks}>
+            <Play size={14} />
+            Play top tracks
+          </MenuItem>
+          <MenuItem onSelect={() => beginWith(selectable)}>
+            <CheckSquare size={14} />
+            Select
+          </MenuItem>
+          <MenuItem onSelect={downloadDiscography}>
+            <Download size={14} />
+            Download discography
+          </MenuItem>
+        </OverflowMenu>
+      )}
+
       <div className="pointer-events-none absolute inset-0">
-        <div className="pointer-events-auto absolute left-2 top-2 z-20">
-          <SelectCheckbox
-            selected={isSelected}
-            alwaysVisible={selectionActive}
-            label={`Select ${artist.name}`}
-            onToggle={() => (selectionActive ? toggle(selectable) : beginWith(selectable))}
-          />
-        </div>
+        {(!touch || selectionActive) && (
+          <div className="pointer-events-auto absolute left-2 top-2 z-20">
+            <SelectCheckbox
+              selected={isSelected}
+              alwaysVisible={selectionActive}
+              label={`Select ${artist.name}`}
+              onToggle={() => (selectionActive ? toggle(selectable) : beginWith(selectable))}
+            />
+          </div>
+        )}
 
         {/*
           The same overlay every other card uses: both actions together, in the
@@ -98,6 +141,7 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
           sibling of the button — so anything it swallows goes nowhere, and the
           card stops opening at all. Only the two controls opt back in.
         */}
+        {!touch && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-2 rounded-2xl bg-black/55 opacity-0 backdrop-blur-[2px] transition-opacity duration-base group-hover:opacity-100">
           <Button
             size="icon"
@@ -106,14 +150,7 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
             title="Play top tracks"
             onClick={(e) => {
               e.stopPropagation();
-              playItem({
-                id: artist.id,
-                type: 'artist',
-                service: artist.service,
-                title: artist.name,
-                artist: artist.name,
-                cover: artist.picture,
-              });
+              playTopTracks();
             }}
             className="pointer-events-auto h-10 w-10 rounded-full shadow-lg"
           >
@@ -134,6 +171,7 @@ export function ArtistCard({artist, className}: ArtistCardProps) {
             <Download size={18} />
           </Button>
         </div>
+        )}
       </div>
 
     </div>

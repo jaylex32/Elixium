@@ -13,8 +13,10 @@ import {TrackActions} from '@/shared/components/TrackActions';
 import {SelectCheckbox} from '@/shared/components/SelectCheckbox';
 import {ExplicitBadge} from '@/shared/components/ExplicitBadge';
 import {isExplicit} from '@/shared/lib/explicit';
-import {relationsOf} from '@/shared/lib/relations';
+import {hasRelationItems, relationsOf} from '@/shared/lib/relations';
 import {ArtistLink, TrackByline} from '@/shared/components/RelationLinks';
+import {MenuItem, OverflowMenu, RelationMenuItems} from '@/shared/components/OverflowMenu';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import {DownloadSplitButton} from '@/shared/components/DownloadQuality';
 import {useSelectionStore} from '@/store/selection-store';
 import type {Service} from '@/types';
@@ -48,7 +50,17 @@ const toItemType = (type: string | undefined): ItemType => {
 export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
   const itemType = toItemType(album.type);
   const {data, isLoading, isError} = useItemTracks(itemType, album.id, album.service, open);
-  const {setTrack, currentTrack, isPlaying, pause, resume} = usePlayerStore();
+  /*
+   * Field by field, as the queue does. Taking the whole store redraws every row
+   * of the album each time the playing position moves, about four times a
+   * second, for a number this window does not show.
+   */
+  const setTrack = usePlayerStore((s) => s.setTrack);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const pause = usePlayerStore((s) => s.pause);
+  const resume = usePlayerStore((s) => s.resume);
+  const touch = useTouchUi();
   const {download} = useDownload();
 
   /*
@@ -152,6 +164,16 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
     }
   };
 
+  /*
+   * The first track carries the artist id for a release. Not for a playlist,
+   * whose name here is its owner's: linking that opened whoever happened to be
+   * on the first track.
+   */
+  const headerRelations = isPlaylist
+    ? undefined
+    : relationsOf(tracks[0]?.rawData as Record<string, unknown>, album.service);
+  const headerHasArtist = hasRelationItems({relations: headerRelations, hideAlbum: true});
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={(v) => !v && onClose()}>
       <DialogPrimitive.Portal>
@@ -186,20 +208,19 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
               <p className="mb-1 text-xs uppercase tracking-wide text-text-muted">
                 {album.type ?? 'Album'} · {serviceLabel(album.service)}
               </p>
-              <h2 className="line-clamp-2 text-base font-bold leading-tight text-text-primary sm:text-lg">
+              <h2 className="line-clamp-3 text-base sm:line-clamp-2 font-bold leading-tight text-text-primary sm:text-lg">
                 {album.title}
               </h2>
               <p className="mt-0.5 truncate text-sm text-text-secondary">
-                {/* The first track carries the artist id for this release. */}
                 <ArtistLink
                   name={album.artist}
-                  relations={relationsOf(tracks[0]?.rawData as Record<string, unknown>, album.service)}
+                  relations={headerRelations}
                   service={album.service}
                 />
               </p>
               {album.year && <p className="mt-1 text-xs text-text-muted">{album.year}</p>}
             </div>
-            <div className="flex shrink-0 items-center gap-2 pt-0.5">
+            <div className="-mr-2 flex shrink-0 items-center gap-0 sm:mr-0 sm:gap-2 sm:pt-0.5">
               {/* Labelled action collapses to an icon on phones; the footer
                   keeps a full-width equivalent so nothing is lost. */}
               <FavoriteButton
@@ -216,7 +237,34 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
                 }}
               />
 
-              {isPlaylist && (
+              {/* On touch the header keeps only what is pressed on purpose; the
+                  rest shared one short row with the title and squeezed it. */}
+              {touch && !selectionActive && (headerHasArtist || isPlaylist || tracks.length > 0) && (
+                <OverflowMenu label={`More actions for ${album.title}`} iconSize={18}>
+                  {headerHasArtist && (
+                    <RelationMenuItems
+                      relations={headerRelations}
+                      service={album.service}
+                      fallback={{artist: album.artist}}
+                      hideAlbum
+                    />
+                  )}
+                  {isPlaylist && (
+                    <MenuItem onSelect={watchPlaylist}>
+                      <Eye size={14} />
+                      Watch for new tracks
+                    </MenuItem>
+                  )}
+                  {tracks.length > 0 && (
+                    <MenuItem onSelect={() => setSelectionActive(true)}>
+                      <CheckSquare size={14} />
+                      Select tracks
+                    </MenuItem>
+                  )}
+                </OverflowMenu>
+              )}
+
+              {isPlaylist && !touch && (
                 <Button variant="secondary" size="sm" onClick={watchPlaylist}>
                   <Eye size={14} />
                   Watch
@@ -224,7 +272,7 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
               )}
 
               {/* Pick individual tracks without leaving this window. */}
-              {tracks.length > 0 && (
+              {tracks.length > 0 && (!touch || selectionActive) && (
                 <Button
                   size="sm"
                   variant={selectionActive ? 'default' : 'ghost'}
@@ -365,6 +413,16 @@ export function AlbumModal({album, open, onClose, canGoBack}: AlbumModalProps) {
                             duration: dur,
                             service: album.service,
                           }}
+                          /* An album's own rows are already inside it, so only a
+                             playlist's offer the way to one. */
+                          relations={
+                            touch
+                              ? {
+                                  ...relationsOf(t.rawData as Record<string, unknown>, album.service),
+                                  ...(isPlaylist ? {} : {albumId: undefined}),
+                                }
+                              : undefined
+                          }
                           onPlay={() => handlePlayTrack(t.id, i)}
                           onDownload={(quality) =>
                             download({

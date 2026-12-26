@@ -9,6 +9,9 @@ import {isExplicit} from '@/shared/lib/explicit';
 import {ExplicitBadge} from '@/shared/components/ExplicitBadge';
 import {SelectCheckbox} from '@/shared/components/SelectCheckbox';
 import {TrackByline} from '@/shared/components/RelationLinks';
+import {TrackActions} from '@/shared/components/TrackActions';
+import {MenuItem, OverflowMenu} from '@/shared/components/OverflowMenu';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import {relationsOf} from '@/shared/lib/relations';
 import {useSelectionStore, type SelectableItem} from '@/store/selection-store';
 import {useNavigationStore} from '@/store/navigation-store';
@@ -126,7 +129,14 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
 
   const {download} = useDownload();
   const {playItem} = usePlayItem();
-  const {setTrack, currentTrack, isPlaying, pause, resume} = usePlayerStore();
+  /* Field by field: taking the whole store redraws every row each time the
+     playing position moves, about four times a second. */
+  const setTrack = usePlayerStore((s) => s.setTrack);
+  const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const pause = usePlayerStore((s) => s.pause);
+  const resume = usePlayerStore((s) => s.resume);
+  const touch = useTouchUi();
   /*
    * Selection is read here as well as in the bar.
    *
@@ -238,6 +248,18 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
     toast.success(`Watching ${artist.name}`, {description: 'New releases will appear in your watchlist.'});
   };
 
+  const downloadDiscography = () => {
+    download({
+      id: artist.id,
+      type: 'artist',
+      title: artist.name,
+      artist: artist.name,
+      cover: picture,
+      service: artist.service,
+    });
+    toast.success(`Queued ${artist.name}'s discography`);
+  };
+
   const empty = !isLoading && !isError && items.length === 0;
 
   return (
@@ -274,6 +296,21 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
                 </p>
                 <h2 className="truncate text-base font-bold text-text-primary sm:text-lg">{artist.name}</h2>
               </div>
+
+              {/* Downloading every album somebody made is not a thing to have
+                  under a thumb; on touch it takes a second, deliberate tap. */}
+              {touch && (
+                <OverflowMenu label={`More actions for ${artist.name}`} iconSize={18}>
+                  <MenuItem onSelect={watchArtist}>
+                    <Eye size={14} />
+                    Watch for new releases
+                  </MenuItem>
+                  <MenuItem onSelect={downloadDiscography}>
+                    <Download size={14} />
+                    Download discography
+                  </MenuItem>
+                </OverflowMenu>
+              )}
 
               <DialogPrimitive.Close asChild>
                 <Button variant="ghost" size="icon-sm" aria-label="Close">
@@ -358,29 +395,23 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
                     Play
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  title="Download every album by this artist"
-                  onClick={() => {
-                    download({
-                      id: artist.id,
-                      type: 'artist',
-                      title: artist.name,
-                      artist: artist.name,
-                      cover: picture,
-                      service: artist.service,
-                    });
-                    toast.success(`Queued ${artist.name}'s discography`);
-                  }}
-                >
-                  <Download size={14} />
-                  Discography
-                </Button>
-                <Button variant="secondary" size="sm" onClick={watchArtist}>
-                  <Eye size={14} />
-                  Watch
-                </Button>
+                {!touch && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      title="Download every album by this artist"
+                      onClick={downloadDiscography}
+                    >
+                      <Download size={14} />
+                      Discography
+                    </Button>
+                    <Button variant="secondary" size="sm" onClick={watchArtist}>
+                      <Eye size={14} />
+                      Watch
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -540,6 +571,25 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
                           ) : null}
                         </div>
 
+                        {touch ? (
+                          <TrackActions
+                            track={track}
+                            relations={relationsOf(items[index]?.rawData, artist.service)}
+                            excludeArtist={artist.id}
+                            onPlay={() => playFrom(index)}
+                            onDownload={(quality) =>
+                              download({
+                                id: track.id,
+                                type: 'track',
+                                title: track.title,
+                                artist: track.artist,
+                                cover: track.cover,
+                                service: artist.service,
+                                quality,
+                              })
+                            }
+                          />
+                        ) : (
                         <Button
                           variant="ghost"
                           size="icon-sm"
@@ -558,6 +608,7 @@ export function ArtistModal({artist, open, onClose, canGoBack}: ArtistModalProps
                         >
                           <Download size={14} />
                         </Button>
+                        )}
                       </li>
                     );
                   })}

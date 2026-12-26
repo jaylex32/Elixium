@@ -14,6 +14,7 @@ import {Input} from '@/shared/components/ui/Input';
 import {InfiniteSentinel} from '@/shared/components/InfiniteSentinel';
 import {SelectionToggle} from '@/shared/components/SelectionToggle';
 import {requestWatchPlaylist} from '@/shared/lib/watch-url';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import {cn} from '@/shared/lib/utils';
 import type {Service} from '@/types';
 
@@ -26,6 +27,7 @@ export function PlaylistsPage() {
   const {download} = useDownload();
   const {playItem} = usePlayItem();
   const watchedPlaylists = useWatchlistStore((s) => s.watchedPlaylists);
+  const touch = useTouchUi();
 
   const [query, setQuery] = useState('');
   /*
@@ -161,7 +163,14 @@ export function PlaylistsPage() {
                   // belonging to the selected service — so a cross-service
                   // playlist downloads (and converts) rather than opening.
                   onClick={() => {
-                    if (foreign) {
+                    /* A tap that quietly downloads a whole playlist is too easy
+                       to make by accident with a finger, so there it asks. */
+                    if (foreign && touch) {
+                      toast.info(`${p.name} is on ${p.service}`, {
+                        description: `It has to be converted to ${service} and downloaded.`,
+                        action: {label: 'Download', onClick: () => startDownload()},
+                      });
+                    } else if (foreign) {
                       toast.info(`Converting from ${p.service} to ${service}…`, {description: p.name});
                       startDownload();
                     } else {
@@ -248,10 +257,18 @@ export function PlaylistsPage() {
                  * else downloads by URL, which is what the converter takes. */
                 const sameService = searchService === service;
 
+                const watch = () => {
+                  requestWatchPlaylist(r.url);
+                  toast.info(`Watching ${r.title}`, {
+                    description: 'New tracks will appear in your watchlist.',
+                  });
+                };
+
                 return (
                   <div key={`${r.sourceService ?? searchService}-${r.id}`} className="group relative">
                     <AlbumCard
                       album={card}
+                      onWatch={touch && r.url ? watch : undefined}
                       onClick={sameService ? () => openPlaylist(card) : undefined}
                       onPlay={
                         sameService
@@ -288,15 +305,11 @@ export function PlaylistsPage() {
                       }
                     />
                     {/* Watching takes the URL — the only identifier that
-                        means anything across services. */}
-                    {r.url && (
+                        means anything across services. On touch it is in the
+                        card's menu instead. */}
+                    {r.url && !touch && (
                       <button
-                        onClick={() => {
-                          requestWatchPlaylist(r.url);
-                          toast.info(`Watching ${r.title}`, {
-                            description: 'New tracks will appear in your watchlist.',
-                          });
-                        }}
+                        onClick={watch}
                         aria-label={`Watch ${r.title}`}
                         title="Watch for new tracks"
                         /* Always visible, and above the card. Hover-only put

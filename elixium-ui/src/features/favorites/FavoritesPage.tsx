@@ -18,6 +18,8 @@ import {EmptyState, ListSkeleton} from '@/shared/components/States';
 import {FavoriteButton} from '@/shared/components/FavoriteButton';
 import {serviceLabel} from '@/shared/lib/desktop';
 import {TrackByline} from '@/shared/components/RelationLinks';
+import {TrackActions} from '@/shared/components/TrackActions';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import type {Relations} from '@/shared/lib/relations';
 
 /**
@@ -84,6 +86,7 @@ export function FavoritesPage() {
   const {download} = useDownload();
   const {playItem} = usePlayItem();
   const setTrack = usePlayerStore((s) => s.setTrack);
+  const touch = useTouchUi();
 
   const visible = favorites.filter((entry) => filter === 'all' || entry.type === filter);
   const tracks = visible.filter((entry) => entry.type === 'track');
@@ -242,25 +245,55 @@ export function FavoritesPage() {
                 </p>
               </div>
 
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label={`Download ${entry.title}`}
-                onClick={() =>
-                  download({
-                    id: entry.id,
-                    type: 'track',
-                    title: entry.title,
-                    artist: entry.artist,
-                    cover: entry.cover,
-                    service: entry.service,
-                  })
-                }
-              >
-                <Download size={14} />
-              </Button>
+              {!touch && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={`Download ${entry.title}`}
+                  onClick={() =>
+                    download({
+                      id: entry.id,
+                      type: 'track',
+                      title: entry.title,
+                      artist: entry.artist,
+                      cover: entry.cover,
+                      service: entry.service,
+                    })
+                  }
+                >
+                  <Download size={14} />
+                </Button>
+              )}
 
               <FavoriteButton item={entry} />
+
+              {touch && (
+                <TrackActions
+                  track={makeTrack({
+                    id: entry.id,
+                    title: entry.title,
+                    artist: entry.artist ?? '',
+                    album: entry.album,
+                    cover: entry.cover,
+                    duration: toSeconds(entry.duration ?? ''),
+                    service: entry.service,
+                    rawData: relationsAsRaw(entry),
+                  })}
+                  relations={relationsFor(entry)}
+                  onPlay={() => playTracks(index)}
+                  onDownload={(quality) =>
+                    download({
+                      id: entry.id,
+                      type: 'track',
+                      title: entry.title,
+                      artist: entry.artist,
+                      cover: entry.cover,
+                      service: entry.service,
+                      quality,
+                    })
+                  }
+                />
+              )}
             </div>
           ))}
         </div>

@@ -3,6 +3,7 @@ import {useState} from 'react';
 import {Check, Download, ChevronDown} from 'lucide-react';
 import {cn} from '@/shared/lib/utils';
 import {useSettingsStore} from '@/store/settings-store';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import type {Service} from '@/types';
 import {qualityChoicesFor, defaultQualityFor} from '@/shared/lib/download-quality';
 
@@ -23,7 +24,7 @@ import {qualityChoicesFor, defaultQualityFor} from '@/shared/lib/download-qualit
  */
 
 const itemClass =
-  'flex cursor-pointer select-none items-center justify-between gap-3 rounded-xs px-2.5 py-2 text-sm text-text-secondary outline-none ' +
+  'flex cursor-pointer select-none items-center justify-between gap-3 rounded-xs px-2.5 py-2 text-sm text-text-secondary outline-none max-lg:py-2.5 ' +
   'data-[highlighted]:bg-surface-bg data-[highlighted]:text-text-primary';
 
 /**
@@ -41,6 +42,7 @@ export function DownloadQualityItems({
 }) {
   const {settings} = useSettingsStore();
   const current = defaultQualityFor(service, settings);
+  const touch = useTouchUi();
 
   return (
     <>
@@ -52,7 +54,10 @@ export function DownloadQualityItems({
           key={choice.value}
           className={itemClass}
           onSelect={(event) => {
-            event.preventDefault();
+            // Left open under a mouse. On touch it closes: a menu that stays put
+            // after a tap looks as if nothing happened, and the second tap
+            // downloads the same thing twice.
+            if (!touch) event.preventDefault();
             onPick(choice.value);
           }}
         >

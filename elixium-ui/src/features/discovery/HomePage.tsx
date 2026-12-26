@@ -20,8 +20,10 @@ import {
 } from 'lucide-react';
 import {useDiscovery, useYtMusicShelves} from '@/shared/lib/api';
 import {cn} from '@/shared/lib/utils';
-import {relationsOf, type Relations} from '@/shared/lib/relations';
+import {hasRelationItems, relationsOf, type Relations} from '@/shared/lib/relations';
 import {ArtistLink} from '@/shared/components/RelationLinks';
+import {OverflowMenu, RelationMenuItems} from '@/shared/components/OverflowMenu';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
 import {usePlayItem} from '@/shared/hooks/usePlayItem';
 import {extractCover} from '@/shared/lib/cover';
 import {isExplicit} from '@/shared/lib/explicit';
@@ -110,6 +112,7 @@ function Hero({
   onOpen: () => void;
 }) {
   const {download} = useDownload();
+  const touch = useTouchUi();
 
   return (
     <section className="relative overflow-hidden rounded-lg border border-border shadow-lg">
@@ -176,6 +179,11 @@ function Hero({
               <Download size={15} />
               Download
             </Button>
+            {touch && hasRelationItems({relations, hideAlbum: true}) && (
+              <OverflowMenu label={`More actions for ${item.title}`} iconSize={18}>
+                <RelationMenuItems relations={relations} service={service} fallback={{artist: item.artist}} hideAlbum />
+              </OverflowMenu>
+            )}
           </div>
         </div>
       </div>

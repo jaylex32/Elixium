@@ -76,6 +76,8 @@ export interface WantedItem {
   artistId?: string;
   cover: string;
   type: 'album' | 'ep' | 'single';
+  /** Whose catalogue `artistId` belongs to; the app may be showing another. */
+  service?: string;
   releaseDate: string;
   selected: boolean;
 }

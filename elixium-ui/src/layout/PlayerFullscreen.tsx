@@ -1,6 +1,6 @@
 import {useState, type RefObject} from 'react';
 import {motion} from 'framer-motion';
-import {X, Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Music2, Mic2, Disc3, Shuffle, Repeat, Repeat1} from 'lucide-react';
+import {Download, X, Play, Pause, SkipBack, SkipForward, Volume2, VolumeX, Music2, Mic2, Disc3, Shuffle, Repeat, Repeat1} from 'lucide-react';
 import {usePlayerStore} from '@/store/player-store';
 import {formatDuration} from '@/shared/lib/utils';
 import {Button} from '@/shared/components/ui/Button';
@@ -8,6 +8,9 @@ import {cn} from '@/shared/lib/utils';
 import {LyricsView} from './LyricsView';
 import {TrackByline} from '@/shared/components/RelationLinks';
 import {relationsOf} from '@/shared/lib/relations';
+import {useTouchUi} from '@/shared/hooks/useMediaQuery';
+import {useDownload} from '@/shared/hooks/useDownload';
+import {MenuItem, OverflowMenu, RelationMenuItems} from '@/shared/components/OverflowMenu';
 
 interface PlayerFullscreenProps {
   audioRef: RefObject<HTMLAudioElement | null>;
@@ -36,6 +39,8 @@ export function PlayerFullscreen({audioRef}: PlayerFullscreenProps) {
   } = usePlayerStore();
 
   const [tab, setTab] = useState<'art' | 'lyrics'>('art');
+  const touch = useTouchUi();
+  const {download} = useDownload();
 
   if (!currentTrack) return null;
 
@@ -67,6 +72,36 @@ export function PlayerFullscreen({audioRef}: PlayerFullscreenProps) {
         style={{top: 'calc(var(--safe-top) + 1rem)'}}>
         <X size={20} />
       </Button>
+
+      {/* Across from Close, clear of the controls: the names under the title
+          are not links on touch, so this is the way to them. */}
+      {touch && (
+        <div className="absolute left-4 z-10" style={{top: 'calc(var(--safe-top) + 1rem)'}}>
+          <OverflowMenu label={`More actions for ${currentTrack.title}`} iconSize={20}>
+            <RelationMenuItems
+              relations={relationsOf(currentTrack.rawData, currentTrack.service)}
+              service={currentTrack.service}
+              fallback={currentTrack}
+              onNavigate={toggleFullscreen}
+            />
+            <MenuItem
+              onSelect={() =>
+                download({
+                  id: currentTrack.id,
+                  type: 'track',
+                  title: currentTrack.title,
+                  artist: currentTrack.artist,
+                  cover: currentTrack.cover,
+                  service: currentTrack.service,
+                })
+              }
+            >
+              <Download size={14} />
+              Download
+            </MenuItem>
+          </OverflowMenu>
+        </div>
+      )}
 
       <div className="relative z-10 flex w-full max-w-sm flex-col items-center gap-6 px-6 py-16 sm:gap-8 sm:px-8">
         {/* Album art */}
